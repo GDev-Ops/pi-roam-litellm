@@ -14,9 +14,17 @@ Private prototype for Pi Roam 1.10.0. Provides a native model provider, not a Pi
 - Uses /model/info first. Falls back to /v1/models on 401, 403, 404 or empty chat results. Fallback models use Chat Completions, default limits and zero estimated cost; this does not mean requests are free.
 - Uses the gateway's reported catalog, not an independent authorization check. Restrict key permissions and catalog visibility at the proxy. Use only a trusted gateway. A shared provider makes its models usable by eligible agents in its scope.
 - Discovery runs on the Pi server, inference on the worker. Both need network access; localhost can refer to different machines.
-- A failed or empty refresh retains the previous catalog. While the provider is active, stale catalogs refresh automatically (6 hours by default, configurable from 15 minutes to 24 hours or manual only). The last diff is shown while loaded. Failures back off from one minute to an hour. No MCP integration yet.
+- A failed or empty refresh retains the previous catalog. While the provider is active, stale catalogs refresh automatically (6 hours by default, configurable from 15 minutes to 24 hours or manual only). The latest successful refresh stores the added and removed IDs alongside the catalog. Failures back off from one minute to an hour. No MCP integration yet.
 - On upgrade, refresh models once. For reasoning models, /model_group/info supplies optional supported_reasoning_efforts. Settings → Modèles lets you search and expand individual models for their levels, limits, input types, API and prices; the Pi Roam 1.10 picker itself is generic. The model definition gives pi-ai a thinkingLevelMap. When metadata is unavailable the SDK defaults apply.
-- The provider administrator can view **user** spend in Settings, not a single key or team limit. Queries /v2/user/info (fallback /user/info on 403 or 404) in Settings and in the conversation footer for the active LiteLLM provider, every minute while mounted and on demand. The footer also refreshes 15 seconds after a run and warns at 80% and 95%. A refusal stops automatic polling until retry or reopening. Only spend and cap are returned; neither is persisted.
+- The provider administrator can view **user** spend in Settings, not a single key or team limit. Queries /v2/user/info (fallback /user/info on 403 or 404) in Settings and in the conversation footer for the active LiteLLM provider, every minute while mounted and on demand. The footer also refreshes 15 seconds after a run and warns at 80% and 95%. A refusal stops automatic polling until retry or reopening. Only spend, cap and an optional reset date are returned; none are persisted.
+
+## Model preferences
+
+In Settings → Modèles, filter by upstream provider (refresh once after upgrading), visibility or alias/route. Regex search supports simple patterns without groups or braces and at most two quantifiers. Show or hide matching routes in bulk, or expand a model to change just that route. Filtering alone never changes availability.
+
+Administrators can change the display name, context and output limits, vision, reasoning, and input/output estimates (USD per million tokens). Blank overrides track the gateway. Output is always capped at context. These local changes do not increase actual server limits or change billing. The model ID, API and endpoint stay unchanged. Reset restores the discovered settings without unhiding a model.
+
+Preferences apply to all sessions using this provider, not just the current user. They persist by route ID across restart, refresh, key rotation and routes disappearing and returning. Hiding a route removes it from the picker and definition lookup and can leave an existing session without a model. It is not access control: enforce permissions on LiteLLM.
 
 ## Development
 

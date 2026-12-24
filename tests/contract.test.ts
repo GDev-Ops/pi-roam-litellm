@@ -86,6 +86,8 @@ modelProviderCases("LiteLLM", async (t) => {
         );
         assert.equal(ref.budget, undefined);
         assert.equal(ref.setInterval, undefined);
+        assert.equal(ref.customize, undefined);
+        assert.equal(ref.visibility, undefined);
         assert.equal(ref.connect, undefined);
       },
       c,

@@ -2,16 +2,14 @@ import { fetchUserBudget } from "./src/budget.ts";
 import { toModel } from "./src/mapping.ts";
 import {
   arr,
-  bool,
   defineFacet,
   EpochMs,
   type IdOf,
   invalid,
   method,
   num,
-  obj,
-  oneOf,
   opt,
+  obj,
   str,
   ThingId,
   unknown,
@@ -19,7 +17,6 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
   DEFAULT_PROMPT_CACHE,
-  ModelCost,
   ModelId,
   type ModelProviderInfo,
   type ModelsRefreshedAt,
@@ -35,27 +32,36 @@ import {
 } from "@earendil-works/pi-roam/v1/server/providers";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { dueAt, catalogChanges } from "./src/schedule.ts";
-import { Gateway, typeId, IntervalSchema } from "./contract.ts";
+import { catalog } from "./src/preferences.ts";
+import {
+  Gateway,
+  typeId,
+  IntervalSchema,
+  Entry,
+  Preference,
+} from "./contract.ts";
 import { litellm } from "./plugin.ts";
 import { discoverModels, normalizeBaseUrl } from "./src/discover.ts";
 
-const Entry = obj({
-  id: str(),
-  api: oneOf("anthropic-messages", "openai-completions", "openai-responses"),
-  reasoning: bool(),
-  vision: bool(),
-  contextWindow: num(),
-  maxTokens: num(),
-  cost: ModelCost,
-  efforts: opt(arr(str())),
+const preferences = litellm.thingValue(Gateway, "preferences", {
+  version: 1,
+  schema: arr(Preference),
+  empty: [] as Preference[],
 });
-const State = obj({ url: str(), token: str(), at: num(), models: arr(Entry) });
+const State = obj({
+  url: str(),
+  token: str(),
+  at: num(),
+  models: arr(Entry),
+  changes: opt(obj({ added: arr(str()), removed: arr(str()) })),
+});
 const empty: Static<typeof State> = { url: "", token: "", at: 0, models: [] };
 const saved = litellm.thingValue(Gateway, "catalog", {
-  version: 2,
-  // v1 rows already satisfy v2: efforts is absent until the next successful refresh.
+  version: 3,
+  // Added only optional fields: efforts in v2 and vendor and the last catalog diff in v3.
   migrate: (old, from) => {
-    if (from !== 1) throw new Error("Unsupported catalog version");
+    if (from !== 1 && from !== 2)
+      throw new Error("Unsupported catalog version");
     return old as Static<typeof State>;
   },
   schema: State,
@@ -83,22 +89,25 @@ const Catalog = litellm.local("listing", {
 export default defineFacet((host, part) => {
   host.serve(Catalog, ({ thing }, self) => {
     const state = saved.at(self, thing as IdOf<typeof Gateway>).value;
+    const prefs = preferences.at(self, thing as IdOf<typeof Gateway>).value;
     return {
       rows: modelRows(
         self,
-        self.derive([state], ([s]) =>
-          s.models.map(({ id, reasoning, contextWindow, cost }) => ({
-            model: id as ModelId,
-            name: id,
-            reasoning,
-            contextWindow,
-            cost,
-          })),
+        self.derive([state, prefs], ([s, p]) =>
+          catalog(s.models, p).map(
+            ({ id, name, reasoning, contextWindow, cost }) => ({
+              model: id as ModelId,
+              name,
+              reasoning,
+              contextWindow,
+              cost,
+            }),
+          ),
         ),
       ),
       definition: async ({ model }) => {
         const { url, models } = state.value;
-        const entry = models.find((m) => m.id === model);
+        const entry = catalog(models, prefs.value).find((m) => m.id === model);
         if (!entry) return null;
         return toModel(url, entry);
       },
@@ -115,7 +124,7 @@ export default defineFacet((host, part) => {
     },
   ]);
   thingServer(host, Gateway, {
-    values: [saved, cache, frequency],
+    values: [saved, cache, frequency, preferences],
     making: async ({ thing, input }, ctx) => {
       let url: string;
       try {
@@ -131,12 +140,9 @@ export default defineFacet((host, part) => {
         settings = cache.at(self, thing);
       const secrets = self.get(Secrets, {});
       const listing = self.get(Catalog, { thing });
+      const prefs = preferences.at(self, thing);
       const interval = frequency.at(self, thing);
       const syncFailed = self.writable(false);
-      const changes = self.writable<{ added: string[]; removed: string[] }>({
-        added: [],
-        removed: [],
-      });
       const schedule = new CheckSchedule();
       let failures = 0,
         retry = 0;
@@ -217,15 +223,19 @@ export default defineFacet((host, part) => {
           await store.update((current) => {
             if (current.token !== token)
               throw invalid("args", "Credential changed");
-            return { url, token: next, models, at: Date.now() };
+            return {
+              url,
+              token: next,
+              models,
+              at: Date.now(),
+              changes:
+                newKey === undefined
+                  ? catalogChanges(previous, models)
+                  : { added: [], removed: [] },
+            };
           }, ctx);
           failures = retry = 0;
           syncFailed.set(false);
-          changes.set(
-            newKey === undefined
-              ? catalogChanges(previous, models)
-              : { added: [], removed: [] },
-          );
           plan();
           if (token && token !== next)
             await secrets.remove({ thing, token }, ctx).catch(() => {});
@@ -237,18 +247,48 @@ export default defineFacet((host, part) => {
       return {
         interval: interval.value,
         syncFailed: self.derive([syncFailed], ([v]) => v),
-        changes: self.derive([changes], ([v]) => v),
+        changes: self.derive(
+          [state],
+          ([s]) => s.changes ?? { added: [], removed: [] },
+        ),
         setInterval: ({ interval: value }, ctx) =>
           interval.update(() => value, ctx),
-        modelDetails: self.derive([state], ([s]) =>
-          s.models.map(({ id, efforts, vision, maxTokens, api }) => ({
-            id,
-            efforts: efforts ?? [],
-            vision,
-            maxTokens,
-            api,
-          })),
-        ),
+        modelDetails: self.derive([state, prefs.value], ([s, p]) => {
+          const map = new Map(p.map((pref) => [pref.id, pref]));
+          return s.models.map((raw) => {
+            const preference = map.get(raw.id);
+            return { raw, ...(preference ? { preference } : {}) };
+          });
+        }),
+        customize: async (input, ctx) => {
+          const raw = state.value.models.find((m) => m.id === input.id);
+          if (!raw) throw invalid("args", "Unknown model");
+          if (
+            input.maxTokens !== undefined &&
+            input.maxTokens > (input.contextWindow ?? raw.contextWindow)
+          )
+            throw invalid("args", "Output exceeds context");
+          return prefs.update((list) => {
+            const next = list.filter((p) => p.id !== input.id);
+            if (Object.keys(input).length > 1) next.push(input);
+            return next;
+          }, ctx);
+        },
+        visibility: async ({ ids, hidden }, ctx) => {
+          const available = new Set(state.value.models.map((m) => m.id));
+          if (ids.some((id) => !available.has(id)))
+            throw invalid("args", "Unknown model");
+          return prefs.update((list) => {
+            const map = new Map(list.map((p) => [p.id, p]));
+            for (const id of ids) {
+              const { hidden: prior, ...other } = map.get(id) ?? { id };
+              if (hidden) map.set(id, { ...other, hidden: true });
+              else if (Object.keys(other).length > 1) map.set(id, other);
+              else map.delete(id);
+            }
+            return [...map.values()];
+          }, ctx);
+        },
         budget: async (_args, ctx) => {
           const { url, token } = state.value;
           const result = await fetchUserBudget(url, await readKey(token, ctx), {

@@ -2,6 +2,7 @@ type ConversationKey = NonNullable<
   ComposerButtonProps["where"]["conversation"]
 >;
 import { useEffect, useState, useRef } from "react";
+import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import {
@@ -15,6 +16,7 @@ import {
   Translations,
   idOf,
   type SessionId,
+  ThingPlace,
 } from "@earendil-works/pi-roam/v1";
 import {
   ErrorLine,
@@ -36,7 +38,8 @@ import {
   ModelsRefreshedRow,
   PromptCacheSettings,
 } from "@earendil-works/pi-roam/v1/web/providers";
-import { Gateway, messages } from "./contract.ts";
+import { effective } from "./src/preferences.ts";
+import { Gateway, messages, type Preference } from "./contract.ts";
 import { normalizeBaseUrl } from "./src/discover.ts";
 
 function Make({ onState, blocked }: MakeProps<{ url: string }>) {
@@ -72,7 +75,6 @@ function Make({ onState, blocked }: MakeProps<{ url: string }>) {
 }
 const read = [
   "info",
-  "models",
   "modelsRefreshedAt",
   "promptCache",
   "endpoint",
@@ -107,15 +109,34 @@ function ForConversation({
   ]);
   const provider =
     choice.kind === "ready" ? choice.held.data.model?.provider : undefined;
-  const place = useLocate(
-    provider
-      ? { kind: "thing", workspace: session, thing: provider }
-      : undefined,
-  );
+  return provider ? (
+    <ProviderBudget
+      key={provider}
+      provider={provider}
+      session={session}
+      conversation={conversation}
+    />
+  ) : null;
+}
+function ProviderBudget({
+  provider,
+  session,
+  conversation,
+}: {
+  provider: ProviderId;
+  session: SessionId;
+  conversation: ConversationKey;
+}) {
+  const home = useHeld(ThingPlace, { thing: provider }, ["workspace"]);
+  const workspace =
+    home.kind === "ready" && home.held.data.workspace !== ""
+      ? home.held.data.workspace
+      : session;
+  const place = useLocate({ kind: "thing", workspace, thing: provider });
   const row = locatedThing(place);
   const gateway = useThing(
     Gateway,
-    session,
+    workspace,
     row?.kind === Gateway.name ? idOf(Gateway, row) : undefined,
     ["info", "modelsRefreshedAt"],
   );
@@ -315,7 +336,7 @@ type SettingsData = ThingSettingsProps<
   typeof read
 >["held"]["data"];
 type CatalogProps = {
-  models: SettingsData["models"]["rows"];
+  login?: Login;
   details: SettingsData["modelDetails"];
 };
 const tokenCount = new Intl.NumberFormat("fr-FR");
@@ -326,7 +347,13 @@ function CatalogRow(props: CatalogProps) {
     <>
       <ValueRow
         label="Modèles"
-        value={String(props.models.length)}
+        value={
+          props.details.some((d) => d.preference?.hidden)
+            ? props.details.filter((d) => !d.preference?.hidden).length +
+              " / " +
+              props.details.length
+            : String(props.details.length)
+        }
         onChoose={() => setOpen(true)}
       />
       {open && (
@@ -342,18 +369,190 @@ function CatalogRow(props: CatalogProps) {
     </>
   );
 }
-function ModelList({ models, details }: CatalogProps) {
-  const [query, setQuery] = useState("");
-  const byId = new Map(details.map((d) => [d.id, d]));
-  const words = query.toLowerCase().trim().split(/\s+/);
-  const visible = models.filter((m) =>
-    words.every((w) => m.name.toLowerCase().includes(w)),
+type Detail = CatalogProps["details"][number];
+function Customize({ item, login }: { item: Detail; login: Login }) {
+  const { raw, preference: p } = item;
+  const { run, error, pending } = useAction(login);
+  const [message, setMessage] = useState("");
+  const fields = [
+    ["contextWindow", "Contexte", raw.contextWindow],
+    ["maxTokens", "Sortie maximale", raw.maxTokens],
+    ["input", "Entrée · USD / 1 M", raw.cost.input],
+    ["output", "Sortie · USD / 1 M", raw.cost.output],
+  ] as const;
+  async function save(next: Preference) {
+    setMessage("");
+    const reply = await run((ctx) => login.customize(next, ctx));
+    if (reply.kind === "done") setMessage("Enregistré");
+  }
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <label>
+        <input
+          type="checkbox"
+          checked={!p?.hidden}
+          disabled={pending}
+          onChange={(event) => {
+            const hidden = !event.currentTarget.checked;
+            void run((ctx) => login.visibility({ ids: [raw.id], hidden }, ctx));
+          }}
+        />{" "}
+        Disponible dans le sélecteur
+      </label>
+      <details>
+        <summary style={{ cursor: "pointer", paddingBlock: 8 }}>
+          Personnaliser
+          {p && Object.keys(p).some((k) => k !== "id" && k !== "hidden")
+            ? " · modifié"
+            : ""}
+        </summary>
+        <form
+          key={JSON.stringify(p)}
+          style={{ display: "grid", gap: 8 }}
+          onChange={() => setMessage("")}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            const next: Preference = {
+              id: raw.id,
+              ...(p?.hidden ? { hidden: true } : {}),
+            };
+            const alias = String(form.get("alias") ?? "").trim();
+            if (alias) next.alias = alias;
+            for (const [key] of fields) {
+              const value = form.get(key);
+              if (value) next[key] = Number(value);
+            }
+            for (const key of ["vision", "reasoning"] as const) {
+              const value = form.get(key);
+              if (value) next[key] = value === "yes";
+            }
+            if (
+              next.maxTokens !== undefined &&
+              next.maxTokens > (next.contextWindow ?? raw.contextWindow)
+            ) {
+              setMessage("La sortie dépasse la fenêtre de contexte.");
+              return;
+            }
+            void save(next);
+          }}
+        >
+          <small>
+            Les valeurs du proxy sont indiquées ci-dessous. Laisser vide pour
+            les suivre à chaque synchronisation.
+          </small>
+          <label>
+            Nom affiché
+            <input
+              style={{ width: "100%", boxSizing: "border-box" }}
+              name="alias"
+              maxLength={120}
+              defaultValue={p?.alias}
+              placeholder={raw.id}
+            />
+          </label>
+          {fields.map(([key, label, original]) => {
+            const cost = key === "input" || key === "output";
+            return (
+              <label
+                key={key}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1.5fr 1fr",
+                  gap: 8,
+                }}
+              >
+                <span>
+                  {label} <small>({original})</small>
+                </span>
+                <input
+                  style={{ minWidth: 0 }}
+                  name={key}
+                  type="number"
+                  step={cost ? "any" : 1}
+                  min={cost ? 0 : 1}
+                  max={cost ? 1000000 : 1000000000}
+                  defaultValue={p?.[key]}
+                  placeholder={String(original)}
+                />
+              </label>
+            );
+          })}
+          {(["vision", "reasoning"] as const).map((key) => (
+            <label key={key}>
+              {key === "vision" ? "Vision" : "Raisonnement"}{" "}
+              <select
+                name={key}
+                defaultValue={
+                  p?.[key] === undefined ? "" : p[key] ? "yes" : "no"
+                }
+              >
+                <option value="">Proxy ({raw[key] ? "oui" : "non"})</option>
+                <option value="yes">Oui</option>
+                <option value="no">Non</option>
+              </select>
+            </label>
+          ))}
+          <div>
+            <button disabled={pending}>Enregistrer</button>{" "}
+            <button
+              type="button"
+              disabled={pending}
+              onClick={(e) => {
+                e.currentTarget.form?.reset();
+                void save({
+                  id: raw.id,
+                  ...(p?.hidden ? { hidden: true } : {}),
+                });
+              }}
+            >
+              Valeurs du proxy
+            </button>
+          </div>
+          <small role="status">{message}</small>
+        </form>
+      </details>
+      <ErrorLine text={error} />
+    </div>
   );
+}
+function ModelList({ details, login }: CatalogProps) {
+  const [query, setQuery] = useState("");
+  const [vendor, setVendor] = useState("");
+  const [scope, setScope] = useState("all");
+  const [regex, setRegex] = useState(false);
+  const action = useAction(login);
+  const vendors = [
+    ...new Set(details.map((d) => d.raw.vendor ?? "Non renseigné")),
+  ].sort();
+  const words = query.toLowerCase().trim().split(/\s+/);
+  let pattern: RegExp | undefined,
+    invalid = false;
+  if (regex) {
+    try {
+      if (/[(){}]/.test(query) || query.split(/[+*?]/).length > 3)
+        invalid = true;
+      else pattern = new RegExp(query, "i");
+    } catch {
+      invalid = true;
+    }
+  }
+  const visible = details.filter(({ raw, preference: p }) => {
+    if (invalid || (vendor && (raw.vendor ?? "Non renseigné") !== vendor))
+      return false;
+    if (scope !== "all" && Boolean(p?.hidden) !== (scope === "hidden"))
+      return false;
+    const labels = [raw.id, p?.alias ?? ""];
+    return pattern
+      ? labels.some((x) => pattern!.test(x))
+      : words.every((w) => labels.join(" ").toLowerCase().includes(w));
+  });
   return (
     <div style={{ minWidth: 0 }}>
-      {models.length > 0 && (
+      {details.length > 0 && (
         <input
           type="search"
+          maxLength={100}
           aria-label="Rechercher un modèle"
           placeholder="Rechercher un modèle…"
           value={query}
@@ -371,16 +570,106 @@ function ModelList({ models, details }: CatalogProps) {
           }}
         />
       )}
-      {visible.length === 0 && (
+      <div
+        style={{
+          display: "flex",
+          gap: 6,
+          flexWrap: "wrap",
+          alignItems: "center",
+          marginBottom: 8,
+        }}
+      >
+        <select
+          aria-label="Fournisseur"
+          value={vendor}
+          onChange={(e) => setVendor(e.target.value)}
+        >
+          <option value="">Tous les fournisseurs</option>
+          {vendors.map((v) => (
+            <option key={v}>{v}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Visibilité"
+          value={scope}
+          onChange={(e) => setScope(e.target.value)}
+        >
+          <option value="all">Tous</option>
+          <option value="visible">Visibles</option>
+          <option value="hidden">Masqués</option>
+        </select>
+        <label>
+          <input
+            type="checkbox"
+            checked={regex}
+            onChange={(e) => setRegex(e.target.checked)}
+          />{" "}
+          Regex
+        </label>
+      </div>
+      {invalid && (
+        <small>
+          Expression non valide. Utiliser une regex simple, sans groupes ni
+          accolades et avec deux quantificateurs maximum.
+        </small>
+      )}
+      {login && visible.length > 0 && (
+        <>
+          <small>
+            Les changements concernent toutes les sessions de ce fournisseur.
+            Masquer un modèle peut interrompre son utilisation.
+          </small>
+          <div
+            style={{
+              display: "flex",
+              gap: 8,
+              flexWrap: "wrap",
+              marginBlock: 8,
+            }}
+          >
+            {[false, true].map((hidden) => {
+              const ids = visible
+                .filter((d) => Boolean(d.preference?.hidden) !== hidden)
+                .map((d) => d.raw.id);
+              return (
+                <button
+                  key={String(hidden)}
+                  disabled={action.pending || !ids.length}
+                  onClick={() => {
+                    if (
+                      ids.length > 1 &&
+                      !window.confirm(
+                        (hidden ? "Masquer " : "Afficher ") +
+                          ids.length +
+                          " modèles pour toutes les sessions ?",
+                      )
+                    )
+                      return;
+                    void action.run((ctx) =>
+                      login.visibility({ ids, hidden }, ctx),
+                    );
+                  }}
+                >
+                  {hidden ? "Masquer" : "Afficher"} ({ids.length})
+                </button>
+              );
+            })}
+          </div>
+          <ErrorLine text={action.error} />
+        </>
+      )}
+      {visible.length === 0 && !invalid && (
         <p role="status">
-          {models.length ? "Aucun modèle trouvé." : "Aucun modèle disponible."}
+          {details.length ? "Aucun modèle trouvé." : "Aucun modèle disponible."}
         </p>
       )}
-      {visible.map(({ model, name, contextWindow, reasoning, cost }) => {
-        const d = byId.get(model);
-        const levels = d?.efforts.map((level) =>
-          level === "none" ? "off" : level,
-        );
+      {visible.map((item) => {
+        const { raw, preference } = item;
+        const d = effective(raw, preference);
+        const { id: model, name, contextWindow, reasoning, cost } = d;
+        const levels = reasoning
+          ? d.efforts?.map((level) => (level === "none" ? "off" : level))
+          : undefined;
         return (
           <details
             key={model}
@@ -399,7 +688,10 @@ function ModelList({ models, details }: CatalogProps) {
               }}
             >
               {name}
+              {preference?.hidden ? " · Masqué" : ""}
             </summary>
+            {name !== model && <small>ID : {model}</small>}
+            {login && <Customize item={item} login={login} />}
             <dl
               style={{
                 display: "grid",
@@ -409,6 +701,12 @@ function ModelList({ models, details }: CatalogProps) {
                 fontSize: "0.92em",
               }}
             >
+              {d.vendor && (
+                <>
+                  <dt>Fournisseur</dt>
+                  <dd style={{ margin: 0 }}>{d.vendor}</dd>
+                </>
+              )}
               <dt>Raisonnement</dt>
               <dd style={{ margin: 0 }}>
                 {levels?.length
@@ -474,7 +772,7 @@ function Settings({
   const action = useAction(login);
   const manage = readOnly ? undefined : held.can.manage;
   const refresh = useAction(manage);
-  const { endpoint, models, modelsRefreshedAt, promptCache, info } = held.data;
+  const { endpoint, modelsRefreshedAt, promptCache, info } = held.data;
   return (
     <div style={{ display: "grid", gap: 12 }}>
       <strong style={{ overflowWrap: "anywhere" }}>{endpoint}</strong>
@@ -518,7 +816,10 @@ function Settings({
         />
       )}
       <RowList>
-        <CatalogRow models={models.rows} details={held.data.modelDetails} />
+        <CatalogRow
+          login={readOnly ? undefined : login}
+          details={held.data.modelDetails}
+        />
         <ModelsRefreshedRow
           refreshedAt={modelsRefreshedAt}
           refresh={

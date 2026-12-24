@@ -33,6 +33,7 @@ export interface ModelInfoEntry {
 /** Provider-neutral description of a chat route, before it becomes a pi `Model`. */
 export interface DiscoveredModel {
   id: string;
+  vendor?: string;
   api: LiteLLMApi;
   reasoning: boolean;
   vision: boolean;
@@ -151,6 +152,9 @@ export function toDiscoveredModel(entry: ModelInfoEntry): DiscoveredModel {
   );
   return {
     id: entry.model_name,
+    ...(typeof info.litellm_provider === "string" && info.litellm_provider
+      ? { vendor: info.litellm_provider }
+      : {}),
     api: selectApi(entry),
     reasoning: supportsReasoning(entry),
     vision: info.supports_vision === true,

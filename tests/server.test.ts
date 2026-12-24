@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { BACKGROUND_CONTEXT as c } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as c, until } from "@earendil-works/pi-roam/v1";
 import {
   testServer,
   thingsStore,
@@ -44,6 +44,7 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
             model_name: id,
             model_info: {
               mode: "chat",
+              litellm_provider: "openai",
               supports_vision: true,
               supports_reasoning: true,
               max_input_tokens: 42424,
@@ -89,6 +90,8 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
         else {
           const previous = await ref.models.watch(ctx);
           assert.equal(previous.value.rows[0]?.model, "demo");
+          assert.equal(previous.value.rows[0]?.name, "Custom");
+          assert.equal(previous.value.rows[0]?.contextWindow, 32000);
           await previous.stop();
           await ref.refreshModels!({}, ctx);
         }
@@ -97,15 +100,13 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
           spend: 4,
           max: 100,
         });
-        assert.deepEqual(ref.modelDetails.value, [
-          {
-            id,
-            efforts: ["low", "medium"],
-            vision: true,
-            api: "openai-completions",
-            maxTokens: 16384,
-          },
-        ]);
+        const raw = ref.modelDetails.value[0].raw;
+        assert.equal(raw.id, id);
+        assert.equal(raw.vendor, "openai");
+        assert.deepEqual(raw.efforts, ["low", "medium"]);
+        assert.equal(raw.vision, true);
+        assert.equal(raw.api, "openai-completions");
+        assert.equal(raw.maxTokens, 16384);
         await assert.rejects(ref.connect!({ key: "incorrect" }, ctx));
         assert.deepEqual(await ref.budget!({}, ctx), {
           kind: "ok",
@@ -125,9 +126,38 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
           assert.equal(models.value.rows[0]?.contextWindow, 42424);
           assert.equal(ref.info.value.status, "signedIn");
           assert(!ref.authorize);
+          await assert.rejects(
+            ref.customize!({ id, contextWindow: 10, maxTokens: 20 }, ctx),
+          );
+          await ref.customize!(
+            { id, alias: "Custom", contextWindow: 32000 },
+            ctx,
+          );
+          await ref.visibility!({ ids: [id], hidden: true }, ctx);
+          await until(ref.models, (x) => x.rows.length === 0, ctx);
+          assert.equal(ref.modelDetails.value[0].raw.contextWindow, 42424);
+          assert.equal(ref.modelDetails.value[0].preference?.hidden, true);
+          await ref.visibility!({ ids: [id], hidden: false }, ctx);
+          await ref.refreshModels!({}, ctx);
+          const shown = await until(
+            ref.models,
+            (x) => x.rows[0]?.name === "Custom",
+            ctx,
+          );
+          assert.equal(shown.rows[0]?.model, id);
+          assert.equal(shown.rows[0]?.name, "Custom");
+          assert.equal(shown.rows[0]?.contextWindow, 32000);
+          if (!first) {
+            await ref.customize!({ id }, ctx);
+            await until(ref.models, (x) => x.rows[0]?.name === id, ctx);
+          }
           id = "";
           await assert.rejects(ref.refreshModels!({}, ctx));
-          assert.equal(models.value.rows.length, 1);
+          assert.equal(
+            (await until(ref.models, (x) => x.rows.length === 1, ctx)).rows[0]
+              ?.model,
+            raw.id,
+          );
         } finally {
           await models.stop();
         }
