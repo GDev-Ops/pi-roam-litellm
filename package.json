@@ -1,0 +1,24 @@
+{
+  "name": "pi-roam-litellm",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "1.10.0",
+    "react": "^19"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "@types/node": "^25",
+    "@types/react": "^19",
+    "@earendil-works/pi-roam": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0"
+  },
+  "scripts": {
+    "test": "node --import @earendil-works/pi-roam/v1/testing/register --test tests/*.test.ts",
+    "check": "tsc --noEmit"
+  },
+  "exports": {
+    "./contract.ts": "./contract.ts"
+  }
+}
