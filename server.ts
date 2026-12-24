@@ -28,12 +28,14 @@ import {
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
 import {
   ModelDefinitions,
+  CheckSchedule,
   ModelRows,
   modelRows,
   setPromptCache,
 } from "@earendil-works/pi-roam/v1/server/providers";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { Gateway, typeId } from "./contract.ts";
+import { dueAt, catalogChanges } from "./src/schedule.ts";
+import { Gateway, typeId, IntervalSchema } from "./contract.ts";
 import { litellm } from "./plugin.ts";
 import { discoverModels, normalizeBaseUrl } from "./src/discover.ts";
 
@@ -58,6 +60,11 @@ const saved = litellm.thingValue(Gateway, "catalog", {
   },
   schema: State,
   empty,
+});
+const frequency = litellm.thingValue(Gateway, "frequency", {
+  version: 1,
+  schema: IntervalSchema,
+  empty: "6h" as const,
 });
 const cache = litellm.thingValue(Gateway, "prompt-cache", {
   version: 1,
@@ -108,7 +115,7 @@ export default defineFacet((host, part) => {
     },
   ]);
   thingServer(host, Gateway, {
-    values: [saved, cache],
+    values: [saved, cache, frequency],
     making: async ({ thing, input }, ctx) => {
       let url: string;
       try {
@@ -124,6 +131,41 @@ export default defineFacet((host, part) => {
         settings = cache.at(self, thing);
       const secrets = self.get(Secrets, {});
       const listing = self.get(Catalog, { thing });
+      const interval = frequency.at(self, thing);
+      const syncFailed = self.writable(false);
+      const changes = self.writable<{ added: string[]; removed: string[] }>({
+        added: [],
+        removed: [],
+      });
+      const schedule = new CheckSchedule();
+      let failures = 0,
+        retry = 0;
+      const plan = () =>
+        schedule.dueAt(dueAt(interval.value.value, state.value.at, retry));
+      self.on(interval.value, async () => {
+        retry = 0;
+        plan();
+      });
+      self.on(state, async () => plan());
+      self.onLive(async (ctx) => {
+        plan();
+        await schedule.run(async () => {
+          if (busy) {
+            schedule.dueIn(30000);
+            return;
+          }
+          try {
+            await sync(ctx);
+          } catch {
+            if (ctx.abortSignal?.aborted) return;
+            syncFailed.set(true);
+            retry =
+              Date.now() +
+              Math.min(3600000, 60000 * 2 ** Math.min(6, failures++));
+          }
+          plan();
+        }, ctx);
+      });
       let busy = false;
       type Context = import("@earendil-works/pi-roam/v1").Ctx<
         import("@earendil-works/pi-roam/v1").PiRoamPrincipal
@@ -141,7 +183,7 @@ export default defineFacet((host, part) => {
         if (busy) throw invalid("args", "Refresh already in progress");
         busy = true;
         try {
-          const { url, token } = state.value;
+          const { url, token, models: previous } = state.value;
           const key =
             newKey === undefined ? await readKey(token, ctx) : newKey.trim();
           if (!key) throw invalid("args", "Empty key");
@@ -177,6 +219,14 @@ export default defineFacet((host, part) => {
               throw invalid("args", "Credential changed");
             return { url, token: next, models, at: Date.now() };
           }, ctx);
+          failures = retry = 0;
+          syncFailed.set(false);
+          changes.set(
+            newKey === undefined
+              ? catalogChanges(previous, models)
+              : { added: [], removed: [] },
+          );
+          plan();
           if (token && token !== next)
             await secrets.remove({ thing, token }, ctx).catch(() => {});
           return null;
@@ -185,6 +235,11 @@ export default defineFacet((host, part) => {
         }
       }
       return {
+        interval: interval.value,
+        syncFailed: self.derive([syncFailed], ([v]) => v),
+        changes: self.derive([changes], ([v]) => v),
+        setInterval: ({ interval: value }, ctx) =>
+          interval.update(() => value, ctx),
         modelDetails: self.derive([state], ([s]) =>
           s.models.map(({ id, efforts, vision, maxTokens, api }) => ({
             id,

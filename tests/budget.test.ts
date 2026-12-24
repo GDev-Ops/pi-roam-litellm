@@ -46,3 +46,14 @@ test("refusal or outage returns no proxy diagnostics", async () => {
       status === 503 ? undefined : "denied",
     );
 });
+test("only a valid budget reset is included", () => {
+  const iso = "2026-08-01T00:00:00Z";
+  assert.equal(
+    parseUserInfo({ spend: 1, budget_reset_at: iso })?.resetAt,
+    Date.parse(iso),
+  );
+  assert.equal(
+    parseUserInfo({ spend: 1, budget_reset_at: "never" })?.resetAt,
+    undefined,
+  );
+});

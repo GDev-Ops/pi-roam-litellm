@@ -2,6 +2,7 @@ import {
   arr,
   bool,
   num,
+  opt,
   nul,
   union,
   oneOf,
@@ -19,13 +20,17 @@ export const typeId = "litellm" as ProviderTypeId;
 export const messages = litellm.messages({
   en: { title: "LiteLLM", connect: "Connect to LiteLLM" },
 });
+export const IntervalSchema = oneOf("manual", "15m", "1h", "6h", "24h");
 export const Gateway = litellm.thing("gateway", {
   implements: ModelProvider,
-  version: 3,
+  version: 4,
   make: { atLeast: editor, for: "people" },
   input: obj({ url: str({ min: 1, max: 2048 }) }),
   state: {
     endpoint: str(),
+    interval: IntervalSchema,
+    syncFailed: bool(),
+    changes: obj({ added: arr(str()), removed: arr(str()) }),
     modelDetails: arr(
       obj({
         id: str(),
@@ -37,10 +42,16 @@ export const Gateway = litellm.thing("gateway", {
     ),
   },
   methods: {
+    setInterval: method(obj({ interval: IntervalSchema })),
     budget: method(
       obj({}),
       union([
-        obj({ kind: oneOf("ok"), spend: num(), max: union([num(), nul()]) }),
+        obj({
+          kind: oneOf("ok"),
+          spend: num(),
+          resetAt: opt(num()),
+          max: union([num(), nul()]),
+        }),
         obj({ kind: oneOf("denied", "unavailable") }),
       ]),
     ),
@@ -50,7 +61,7 @@ export const Gateway = litellm.thing("gateway", {
     login: {
       label: messages.message("connect"),
       for: "people",
-      gives: ["connect", "budget"],
+      gives: ["connect", "budget", "setInterval"],
     },
   },
 });

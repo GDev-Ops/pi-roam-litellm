@@ -1,7 +1,27 @@
+type ConversationKey = NonNullable<
+  ComposerButtonProps["where"]["conversation"]
+>;
 import { useEffect, useState, useRef } from "react";
-import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
+import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
+import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
+import {
+  composerPart,
+  type ComposerButtonProps,
+} from "@earendil-works/pi-roam/v1/web/transcript";
+import { litellm } from "./plugin.ts";
+import type { Interval } from "./src/schedule.ts";
+import {
+  defineFacet,
+  Translations,
+  idOf,
+  type SessionId,
+} from "@earendil-works/pi-roam/v1";
 import {
   ErrorLine,
+  useLocate,
+  locatedThing,
+  useThing,
+  useHeld,
   type MakeProps,
   NeurologyIcon,
   RowList,
@@ -57,6 +77,9 @@ const read = [
   "promptCache",
   "endpoint",
   "modelDetails",
+  "interval",
+  "changes",
+  "syncFailed",
 ] as const;
 type Login = NonNullable<
   ThingSettingsProps<typeof Gateway, typeof read>["held"]["can"]["login"]
@@ -65,15 +88,96 @@ const usd = new Intl.NumberFormat("fr-FR", {
   style: "currency",
   currency: "USD",
 });
-function AccountBudget({ login }: { login: Login }) {
+function BudgetFooter({
+  where: { session, conversation },
+}: ComposerButtonProps) {
+  return session && conversation !== undefined ? (
+    <ForConversation session={session} conversation={conversation} />
+  ) : null;
+}
+function ForConversation({
+  session,
+  conversation,
+}: {
+  session: SessionId;
+  conversation: ConversationKey;
+}) {
+  const choice = useHeld(ConversationChoice, { session, conversation }, [
+    "model",
+  ]);
+  const provider =
+    choice.kind === "ready" ? choice.held.data.model?.provider : undefined;
+  const place = useLocate(
+    provider
+      ? { kind: "thing", workspace: session, thing: provider }
+      : undefined,
+  );
+  const row = locatedThing(place);
+  const gateway = useThing(
+    Gateway,
+    session,
+    row?.kind === Gateway.name ? idOf(Gateway, row) : undefined,
+    ["info", "modelsRefreshedAt"],
+  );
+  if (
+    gateway.kind !== "ready" ||
+    !gateway.held.can.login ||
+    gateway.held.data.info.status !== "signedIn"
+  )
+    return null;
+  const at = gateway.held.data.modelsRefreshedAt;
+  return (
+    <LiveBudget
+      key={provider + ":" + (at.kind === "refreshed" ? at.at : 0)}
+      login={gateway.held.can.login}
+      session={session}
+      conversation={conversation}
+    />
+  );
+}
+function LiveBudget({
+  login,
+  session,
+  conversation,
+}: {
+  login: Login;
+  session: SessionId;
+  conversation: ConversationKey;
+}) {
+  const agent = useSessionAgent(session, ["conversations"]);
+  const busy =
+    agent.kind === "ready" &&
+    agent.held.data.conversations.rows.some(
+      (r) => r.conversation === conversation && r.run.kind === "busy",
+    );
+  return <AccountBudget login={login} compact busy={busy} />;
+}
+function AccountBudget({
+  login,
+  compact = false,
+  busy = false,
+}: {
+  login: Login;
+  compact?: boolean;
+  busy?: boolean;
+}) {
   const { run, pending, error } = useAction(login);
   const [revision, retry] = useState(0);
   const [data, setData] = useState<{
     spend: number;
     max: number | null;
     at: number;
+    resetAt?: number;
   } | null>(null);
   const [status, setStatus] = useState("");
+  const lastBusy = useRef(false);
+  useEffect(() => {
+    const finished = lastBusy.current && !busy;
+    lastBusy.current = busy;
+    if (!finished || !data) return;
+    const timer = setTimeout(() => retry((x) => x + 1), 15000);
+    return () => clearTimeout(timer);
+  }, [busy]);
   const current = useRef(login);
   useEffect(() => {
     current.current = login;
@@ -108,6 +212,49 @@ function AccountBudget({ login }: { login: Login }) {
     };
   }, [revision, run]);
   const max = data?.max;
+  const percent = data && max && max > 0 ? (100 * data.spend) / max : 0;
+  const warning = percent >= 95 ? "Critique" : percent >= 80 ? "Attention" : "";
+  const reset = data?.resetAt
+    ? "Réinitialisation : " + new Date(data.resetAt).toLocaleString("fr-FR")
+    : "";
+  if (compact) {
+    if (!data) return null;
+    const text =
+      usd.format(data.spend) + (max != null ? " / " + usd.format(max) : "");
+    const title = [
+      "Budget utilisateur LiteLLM",
+      text,
+      warning,
+      reset,
+      status,
+      error,
+      "Cliquer pour actualiser",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return (
+      <button
+        type="button"
+        disabled={pending}
+        title={title}
+        aria-label={title}
+        style={{
+          whiteSpace: "nowrap",
+          border: 0,
+          background: "transparent",
+          fontSize: 12,
+          cursor: "pointer",
+          color:
+            percent >= 95 ? "#e45353" : percent >= 80 ? "#c68714" : "inherit",
+        }}
+        onClick={() => retry((x) => x + 1)}
+      >
+        {warning ? "⚠ " : ""}
+        {status || error ? "≈ " : ""}
+        {text}
+      </button>
+    );
+  }
   return (
     <section style={{ display: "grid", gap: 6 }}>
       <div
@@ -142,6 +289,12 @@ function AccountBudget({ login }: { login: Login }) {
               max={max}
             />
           )}
+          {warning && (
+            <strong>
+              {warning} · {Math.floor(percent)} % consommés
+            </strong>
+          )}
+          {reset && <small>{reset}</small>}
           <small>
             {max != null
               ? (max >= data.spend ? "Disponible : " : "Dépassement : ") +
@@ -379,6 +532,44 @@ function Settings({
           }
         />
       </RowList>
+      <label>
+        Synchronisation du catalogue{" "}
+        <select
+          value={held.data.interval}
+          disabled={!login || readOnly || action.pending}
+          onChange={(event) => {
+            const interval = event.currentTarget.value as Interval;
+            if (login)
+              void action.run((ctx) => login.setInterval({ interval }, ctx));
+          }}
+        >
+          <option value="manual">Manuelle</option>
+          <option value="15m">Toutes les 15 min</option>
+          <option value="1h">Toutes les heures</option>
+          <option value="6h">Toutes les 6 heures</option>
+          <option value="24h">Toutes les 24 heures</option>
+        </select>
+      </label>
+      {held.data.syncFailed && (
+        <small>
+          Échec de la synchronisation automatique. Dernier catalogue conservé.
+        </small>
+      )}
+      {(held.data.changes.added.length > 0 ||
+        held.data.changes.removed.length > 0) && (
+        <details>
+          <summary>
+            Dernière synchronisation : +{held.data.changes.added.length} / −
+            {held.data.changes.removed.length}
+          </summary>
+          {held.data.changes.added.map((id) => (
+            <div key={id}>+ {id}</div>
+          ))}
+          {held.data.changes.removed.map((id) => (
+            <div key={id}>− {id}</div>
+          ))}
+        </details>
+      )}
       <ErrorLine text={refresh.error} />
       <PromptCacheSettings
         provider={thing}
@@ -390,6 +581,11 @@ function Settings({
 }
 export default defineFacet((_host, self) => {
   self.contribute(Translations, messages.translations);
+  composerPart(self, {
+    slot: "footer",
+    part: litellm.id("budget"),
+    component: BudgetFooter,
+  });
   thingPage(self, Gateway, {
     title: messages.message("title"),
     icon: NeurologyIcon,

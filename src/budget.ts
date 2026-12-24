@@ -4,6 +4,7 @@ const DENIED_STATUSES = new Set([400, 401, 403, 404, 500]);
 
 export interface Budget {
   spend: number;
+  resetAt?: number;
   /** null when there is no spending cap. */
   max: number | null;
 }
@@ -30,7 +31,13 @@ export function parseUserInfo(body: unknown): Budget | undefined {
   const info = record.user_info ?? record;
   const spend = toNumber(info?.spend);
   if (spend === undefined) return undefined;
-  return { spend, max: toNumber(info?.max_budget) ?? null };
+  const raw = (info as { budget_reset_at?: unknown }).budget_reset_at;
+  const resetAt = typeof raw === "string" ? Date.parse(raw) : NaN;
+  return {
+    spend,
+    ...(Number.isFinite(resetAt) ? { resetAt } : {}),
+    max: toNumber(info?.max_budget) ?? null,
+  };
 }
 
 /**

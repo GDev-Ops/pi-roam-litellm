@@ -112,6 +112,13 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
           spend: 4,
           max: 100,
         });
+        assert.equal(ref.interval.value, first ? "6h" : "manual");
+        if (first) await ref.setInterval!({ interval: "manual" }, ctx);
+        else
+          assert.deepEqual(ref.changes.value, {
+            added: ["another"],
+            removed: ["demo"],
+          });
         const models = await ref.models.watch(ctx);
         try {
           assert.equal(models.value.rows[0]?.model, id);

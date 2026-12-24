@@ -3,5 +3,11 @@
   "title": "LiteLLM",
   "version": "0.1.0",
   "description": "Discover and use chat models from a LiteLLM gateway.",
-  "requires": ["pi.providers", "pi.secrets", "pi.harness"]
+  "requires": [
+    "pi.providers",
+    "pi.secrets",
+    "pi.harness",
+    "pi.sessions",
+    "pi.transcript"
+  ]
 }
