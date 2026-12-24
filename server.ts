@@ -185,10 +185,14 @@ export default defineFacet((host, part) => {
         }
       }
       return {
-        levels: self.derive([state], ([s]) =>
-          s.models.flatMap(({ id, efforts }) =>
-            efforts?.length ? [{ id, efforts }] : [],
-          ),
+        modelDetails: self.derive([state], ([s]) =>
+          s.models.map(({ id, efforts, vision, maxTokens, api }) => ({
+            id,
+            efforts: efforts ?? [],
+            vision,
+            maxTokens,
+            api,
+          })),
         ),
         budget: async (_args, ctx) => {
           const { url, token } = state.value;

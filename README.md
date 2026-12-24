@@ -15,7 +15,7 @@ Private prototype for Pi Roam 1.10.0. Provides a native model provider, not a Pi
 - Uses the gateway's reported catalog, not an independent authorization check. Restrict key permissions and catalog visibility at the proxy. Use only a trusted gateway. A shared provider makes its models usable by eligible agents in its scope.
 - Discovery runs on the Pi server, inference on the worker. Both need network access; localhost can refer to different machines.
 - A failed or empty refresh retains the previous catalog. Refresh the catalog or replace the key manually. No MCP integration yet.
-- On upgrade, refresh models once. For reasoning models, /model_group/info supplies optional supported_reasoning_efforts. Settings lists known levels; the Pi Roam 1.10 picker itself is generic. The model definition gives pi-ai a thinkingLevelMap. When metadata is unavailable the SDK defaults apply.
+- On upgrade, refresh models once. For reasoning models, /model_group/info supplies optional supported_reasoning_efforts. Settings → Modèles lets you search and expand individual models for their levels, limits, input types, API and prices; the Pi Roam 1.10 picker itself is generic. The model definition gives pi-ai a thinkingLevelMap. When metadata is unavailable the SDK defaults apply.
 - The provider administrator can view **user** spend in Settings, not a single key or team limit. Queries /v2/user/info (fallback /user/info on 403 or 404) on opening Settings, every minute while mounted and on demand. A refusal stops automatic polling until retry or reopening. Only spend and cap are returned; neither is persisted.
 
 ## Development

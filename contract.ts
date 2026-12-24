@@ -1,5 +1,6 @@
 import {
   arr,
+  bool,
   num,
   nul,
   union,
@@ -20,12 +21,20 @@ export const messages = litellm.messages({
 });
 export const Gateway = litellm.thing("gateway", {
   implements: ModelProvider,
-  version: 2,
+  version: 3,
   make: { atLeast: editor, for: "people" },
   input: obj({ url: str({ min: 1, max: 2048 }) }),
   state: {
     endpoint: str(),
-    levels: arr(obj({ id: str(), efforts: arr(str()) })),
+    modelDetails: arr(
+      obj({
+        id: str(),
+        efforts: arr(str()),
+        vision: bool(),
+        maxTokens: num(),
+        api: str(),
+      }),
+    ),
   },
   methods: {
     budget: method(

@@ -5,6 +5,8 @@ import {
   type MakeProps,
   NeurologyIcon,
   RowList,
+  RowSheet,
+  ValueRow,
   thingPage,
   type ThingSettingsProps,
   useAction,
@@ -12,7 +14,6 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import {
   ModelsRefreshedRow,
-  ModelsRow,
   PromptCacheSettings,
 } from "@earendil-works/pi-roam/v1/web/providers";
 import { Gateway, messages } from "./contract.ts";
@@ -55,7 +56,7 @@ const read = [
   "modelsRefreshedAt",
   "promptCache",
   "endpoint",
-  "levels",
+  "modelDetails",
 ] as const;
 type Login = NonNullable<
   ThingSettingsProps<typeof Gateway, typeof read>["held"]["can"]["login"]
@@ -156,6 +157,160 @@ function AccountBudget({ login }: { login: Login }) {
     </section>
   );
 }
+type SettingsData = ThingSettingsProps<
+  typeof Gateway,
+  typeof read
+>["held"]["data"];
+type CatalogProps = {
+  models: SettingsData["models"]["rows"];
+  details: SettingsData["modelDetails"];
+};
+const tokenCount = new Intl.NumberFormat("fr-FR");
+const rate = new Intl.NumberFormat("fr-FR", { maximumSignificantDigits: 6 });
+function CatalogRow(props: CatalogProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <ValueRow
+        label="Modèles"
+        value={String(props.models.length)}
+        onChoose={() => setOpen(true)}
+      />
+      {open && (
+        <RowSheet
+          title="Modèles"
+          line="LiteLLM"
+          Icon={NeurologyIcon}
+          onClose={() => setOpen(false)}
+        >
+          {() => <ModelList {...props} />}
+        </RowSheet>
+      )}
+    </>
+  );
+}
+function ModelList({ models, details }: CatalogProps) {
+  const [query, setQuery] = useState("");
+  const byId = new Map(details.map((d) => [d.id, d]));
+  const words = query.toLowerCase().trim().split(/\s+/);
+  const visible = models.filter((m) =>
+    words.every((w) => m.name.toLowerCase().includes(w)),
+  );
+  return (
+    <div style={{ minWidth: 0 }}>
+      {models.length > 0 && (
+        <input
+          type="search"
+          aria-label="Rechercher un modèle"
+          placeholder="Rechercher un modèle…"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          style={{
+            boxSizing: "border-box",
+            width: "100%",
+            padding: "8px 10px",
+            color: "inherit",
+            background: "transparent",
+            border:
+              "1px solid color-mix(in srgb, currentColor 20%, transparent)",
+            borderRadius: 8,
+            marginBottom: 8,
+          }}
+        />
+      )}
+      {visible.length === 0 && (
+        <p role="status">
+          {models.length ? "Aucun modèle trouvé." : "Aucun modèle disponible."}
+        </p>
+      )}
+      {visible.map(({ model, name, contextWindow, reasoning, cost }) => {
+        const d = byId.get(model);
+        const levels = d?.efforts.map((level) =>
+          level === "none" ? "off" : level,
+        );
+        return (
+          <details
+            key={model}
+            style={{
+              borderBottom:
+                "1px solid color-mix(in srgb, currentColor 12%, transparent)",
+              overflowWrap: "anywhere",
+            }}
+          >
+            <summary
+              style={{
+                cursor: "pointer",
+                paddingBlock: 12,
+                fontWeight: 500,
+                display: "list-item",
+              }}
+            >
+              {name}
+            </summary>
+            <dl
+              style={{
+                display: "grid",
+                gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1.25fr)",
+                gap: "8px 12px",
+                margin: "0 0 16px",
+                fontSize: "0.92em",
+              }}
+            >
+              <dt>Raisonnement</dt>
+              <dd style={{ margin: 0 }}>
+                {levels?.length
+                  ? levels.join(" · ")
+                  : reasoning
+                    ? "Oui · niveaux non précisés"
+                    : "Non"}
+              </dd>
+              <dt>Contexte</dt>
+              <dd style={{ margin: 0 }}>
+                {tokenCount.format(contextWindow)} tokens
+              </dd>
+              {d && (
+                <>
+                  <dt>Sortie maximale</dt>
+                  <dd style={{ margin: 0 }}>
+                    {tokenCount.format(d.maxTokens)} tokens
+                  </dd>
+                  <dt>Entrées</dt>
+                  <dd style={{ margin: 0 }}>
+                    {d.vision ? "Texte et images" : "Texte"}
+                  </dd>
+                  <dt>API</dt>
+                  <dd style={{ margin: 0 }}>{d.api}</dd>
+                </>
+              )}
+              <dt>Tarifs (USD / 1 M tokens)</dt>
+              <dd style={{ margin: 0 }}>
+                {!cost.input && !cost.output ? (
+                  "Non renseignés ou nuls"
+                ) : (
+                  <>
+                    Entrée : {rate.format(cost.input)}
+                    <br />
+                    Sortie : {rate.format(cost.output)}
+                  </>
+                )}
+              </dd>
+              {(cost.cacheRead > 0 || cost.cacheWrite > 0) && (
+                <>
+                  <dt>Cache (USD / 1 M tokens)</dt>
+                  <dd style={{ margin: 0 }}>
+                    Lecture : {rate.format(cost.cacheRead)}
+                    <br />
+                    Écriture : {rate.format(cost.cacheWrite)}
+                  </dd>
+                </>
+              )}
+            </dl>
+          </details>
+        );
+      })}
+    </div>
+  );
+}
 function Settings({
   thing,
   held,
@@ -209,25 +364,8 @@ function Settings({
           login={login}
         />
       )}
-      {held.data.levels.length > 0 && (
-        <details>
-          <summary>
-            Niveaux de raisonnement · {held.data.levels.length} modèles
-          </summary>
-          <p>
-            Le sélecteur Pi Roam reste générique. Niveaux indiqués par LiteLLM :
-          </p>
-          {held.data.levels.map(({ id, efforts }) => (
-            <p key={id} style={{ overflowWrap: "anywhere" }}>
-              <strong>{id}</strong>
-              <br />
-              {efforts.map((e) => (e === "none" ? "off" : e)).join(" · ")}
-            </p>
-          ))}
-        </details>
-      )}
       <RowList>
-        <ModelsRow models={models.rows} providerName="LiteLLM" />
+        <CatalogRow models={models.rows} details={held.data.modelDetails} />
         <ModelsRefreshedRow
           refreshedAt={modelsRefreshedAt}
           refresh={

@@ -97,8 +97,14 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
           spend: 4,
           max: 100,
         });
-        assert.deepEqual(ref.levels.value, [
-          { id, efforts: ["low", "medium"] },
+        assert.deepEqual(ref.modelDetails.value, [
+          {
+            id,
+            efforts: ["low", "medium"],
+            vision: true,
+            api: "openai-completions",
+            maxTokens: 16384,
+          },
         ]);
         await assert.rejects(ref.connect!({ key: "incorrect" }, ctx));
         assert.deepEqual(await ref.budget!({}, ctx), {
