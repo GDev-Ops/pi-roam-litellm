@@ -1,3 +1,4 @@
+import { fetchUserBudget } from "./src/budget.ts";
 import { toModel } from "./src/mapping.ts";
 import {
   arr,
@@ -10,6 +11,7 @@ import {
   num,
   obj,
   oneOf,
+  opt,
   str,
   ThingId,
   unknown,
@@ -43,11 +45,17 @@ const Entry = obj({
   contextWindow: num(),
   maxTokens: num(),
   cost: ModelCost,
+  efforts: opt(arr(str())),
 });
 const State = obj({ url: str(), token: str(), at: num(), models: arr(Entry) });
 const empty: Static<typeof State> = { url: "", token: "", at: 0, models: [] };
 const saved = litellm.thingValue(Gateway, "catalog", {
-  version: 1,
+  version: 2,
+  // v1 rows already satisfy v2: efforts is absent until the next successful refresh.
+  migrate: (old, from) => {
+    if (from !== 1) throw new Error("Unsupported catalog version");
+    return old as Static<typeof State>;
+  },
   schema: State,
   empty,
 });
@@ -139,7 +147,18 @@ export default defineFacet((host, part) => {
           if (!key) throw invalid("args", "Empty key");
           const { models } = await discoverModels(url, key, {
             signal: ctx.abortSignal,
-          }).catch(() => {
+          }).catch((error) => {
+            const status =
+              error instanceof Error
+                ? /HTTP (\d{3})$/.exec(error.message)?.[1]
+                : undefined;
+            if (status === "401" || status === "403")
+              throw invalid(
+                "args",
+                "LiteLLM: access denied. Check the key and its permissions.",
+              );
+            if (status)
+              throw invalid("args", "LiteLLM discovery: HTTP " + status);
             throw invalid(
               "args",
               "LiteLLM discovery failed. Check URL, permissions and key.",
@@ -166,6 +185,21 @@ export default defineFacet((host, part) => {
         }
       }
       return {
+        levels: self.derive([state], ([s]) =>
+          s.models.flatMap(({ id, efforts }) =>
+            efforts?.length ? [{ id, efforts }] : [],
+          ),
+        ),
+        budget: async (_args, ctx) => {
+          const { url, token } = state.value;
+          const result = await fetchUserBudget(url, await readKey(token, ctx), {
+            signal: ctx.abortSignal,
+          });
+          if (state.value.token !== token || result === undefined)
+            return { kind: "unavailable" as const };
+          if (result === "denied") return { kind: "denied" as const };
+          return { kind: "ok" as const, ...result };
+        },
         endpoint: self.derive([state], ([s]) => s.url),
         info: self.derive([state], ([s]): ModelProviderInfo => ({
           providerType: typeId,

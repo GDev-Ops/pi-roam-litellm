@@ -1,4 +1,14 @@
-import { editor, method, obj, str } from "@earendil-works/pi-roam/v1";
+import {
+  arr,
+  num,
+  nul,
+  union,
+  oneOf,
+  editor,
+  method,
+  obj,
+  str,
+} from "@earendil-works/pi-roam/v1";
 import {
   ModelProvider,
   type ProviderTypeId,
@@ -10,16 +20,28 @@ export const messages = litellm.messages({
 });
 export const Gateway = litellm.thing("gateway", {
   implements: ModelProvider,
-  version: 1,
+  version: 2,
   make: { atLeast: editor, for: "people" },
   input: obj({ url: str({ min: 1, max: 2048 }) }),
-  state: { endpoint: str() },
-  methods: { connect: method(obj({ key: str({ min: 1, max: 8192 }) })) },
+  state: {
+    endpoint: str(),
+    levels: arr(obj({ id: str(), efforts: arr(str()) })),
+  },
+  methods: {
+    budget: method(
+      obj({}),
+      union([
+        obj({ kind: oneOf("ok"), spend: num(), max: union([num(), nul()]) }),
+        obj({ kind: oneOf("denied", "unavailable") }),
+      ]),
+    ),
+    connect: method(obj({ key: str({ min: 1, max: 8192 }) })),
+  },
   ticks: {
     login: {
       label: messages.message("connect"),
       for: "people",
-      gives: ["connect"],
+      gives: ["connect", "budget"],
     },
   },
 });

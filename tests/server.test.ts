@@ -16,6 +16,27 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
       res.writeHead(503).end();
       return;
     }
+    if (req.url === "/model_group/info") {
+      res.end(
+        JSON.stringify({
+          data: [
+            { model_group: id, supported_reasoning_efforts: ["low", "medium"] },
+          ],
+        }),
+      );
+      return;
+    }
+    if (req.url === "/v2/user/info") {
+      res.end(
+        JSON.stringify({
+          spend: 4,
+          max_budget: 100,
+          email: "private@example.test",
+          keys: ["private"],
+        }),
+      );
+      return;
+    }
     res.end(
       JSON.stringify({
         data: [
@@ -24,6 +45,7 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
             model_info: {
               mode: "chat",
               supports_vision: true,
+              supports_reasoning: true,
               max_input_tokens: 42424,
             },
           },
@@ -39,7 +61,7 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
   const addr = proxy.address();
   assert(addr && typeof addr !== "string");
   const url = "http://127.0.0.1:" + addr.port;
-  const server = await testServer({ plugins: ["."] }, c);
+  let server = await testServer({ plugins: ["."] }, c);
   t.after(() => server.close(c));
   const store = await thingsStore(server.host, c);
   const principal = await owner(server, c);
@@ -64,7 +86,26 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
         );
         assert.equal(ref.endpoint.value, url);
         if (first) await ref.connect!({ key: "example" }, ctx);
-        else await ref.refreshModels!({}, ctx);
+        else {
+          const previous = await ref.models.watch(ctx);
+          assert.equal(previous.value.rows[0]?.model, "demo");
+          await previous.stop();
+          await ref.refreshModels!({}, ctx);
+        }
+        assert.deepEqual(await ref.budget!({}, ctx), {
+          kind: "ok",
+          spend: 4,
+          max: 100,
+        });
+        assert.deepEqual(ref.levels.value, [
+          { id, efforts: ["low", "medium"] },
+        ]);
+        await assert.rejects(ref.connect!({ key: "incorrect" }, ctx));
+        assert.deepEqual(await ref.budget!({}, ctx), {
+          kind: "ok",
+          spend: 4,
+          max: 100,
+        });
         const models = await ref.models.watch(ctx);
         try {
           assert.equal(models.value.rows[0]?.model, id);
@@ -95,6 +136,7 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
+  server = await server.restart(c);
   id = "another";
   await check(false);
   assert.deepEqual(server.errors, []);

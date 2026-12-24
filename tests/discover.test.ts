@@ -11,6 +11,8 @@ import {
   normalizeBaseUrl,
   selectApi,
   supportsReasoning,
+  thinkingLevelMap,
+  withEfforts,
   type ModelInfoEntry,
 } from "../src/discover.ts";
 
@@ -112,10 +114,67 @@ describe("supportsReasoning", () => {
     assert.equal(
       supportsReasoning({
         model_name: "x",
-        model_info: { supports_reasoning: false, supported_openai_params: ["temperature"] },
+        model_info: {
+          supports_reasoning: false,
+          supported_openai_params: ["temperature"],
+        },
       }),
       false,
     );
+  });
+});
+
+describe("thinkingLevelMap / withEfforts", () => {
+  it("hides unlisted levels, maps none to off, and exposes listed xhigh/max", () => {
+    assert.deepEqual(
+      thinkingLevelMap([
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ]),
+      {
+        xhigh: "xhigh",
+        max: "max",
+      },
+    );
+    assert.deepEqual(thinkingLevelMap(["none", "low", "medium", "high"]), {
+      minimal: null,
+      xhigh: null,
+      max: null,
+    });
+    assert.deepEqual(thinkingLevelMap(["low", "high"]), {
+      off: null,
+      minimal: null,
+      medium: null,
+      xhigh: null,
+      max: null,
+    });
+  });
+
+  it("only applies non-empty lists to reasoning models of the same name", () => {
+    const base = fromModelInfo(fixture);
+    const out = withEfforts(base, [
+      {
+        model_group: "gemini-3.5-flash",
+        supported_reasoning_efforts: ["none", "low", "high"],
+      },
+      { model_group: "glm-5.3-flash-or", supported_reasoning_efforts: null },
+      { model_group: "gemma-4", supported_reasoning_efforts: ["low"] },
+      { model_group: "gpt-6.2-sol-oai", supported_reasoning_efforts: [] },
+    ]);
+    const get = (id: string) => out.find((m) => m.id === id)!;
+    assert.deepEqual(get("gemini-3.5-flash").efforts, ["none", "low", "high"]);
+    assert.equal(get("glm-5.3-flash-or").efforts, undefined);
+    assert.equal(
+      get("gemma-4").efforts,
+      undefined,
+      "non-reasoning model ignored",
+    );
+    assert.equal(get("gpt-6.2-sol-oai").efforts, undefined);
   });
 });
 
@@ -126,7 +185,10 @@ describe("isChatRoute", () => {
     assert.equal(isChatRoute(byName("whisper-large-v3-turbo-or")), false);
     assert.equal(isChatRoute(byName("gemini-nano-banana-2.1-global")), false);
     assert.equal(isChatRoute(byName("smart_glm_router")), false);
-    assert.equal(isChatRoute({ model_name: "custom", model_info: { mode: null } }), true);
+    assert.equal(
+      isChatRoute({ model_name: "custom", model_info: { mode: null } }),
+      true,
+    );
     assert.equal(isChatRoute({ model_name: "" }), false);
   });
 });
@@ -188,7 +250,11 @@ describe("fromModelInfo", () => {
       { model_name: "a", model_info: { mode: "chat" } },
       {
         model_name: "b",
-        model_info: { mode: "chat", max_input_tokens: 4_000, max_output_tokens: 9_000 },
+        model_info: {
+          mode: "chat",
+          max_input_tokens: 4_000,
+          max_output_tokens: 9_000,
+        },
       },
     ]);
     assert.equal(a!.contextWindow, DEFAULT_CONTEXT_WINDOW);
@@ -205,49 +271,117 @@ describe("fromV1Models", () => {
       ["a", "b"],
     );
     assert.equal(models[0]!.api, "openai-completions");
-    assert.deepEqual(models[0]!.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    assert.deepEqual(models[0]!.cost, {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
   });
 });
 
 describe("normalizeBaseUrl", () => {
   it("strips trailing slash, /v1, query and fragment", () => {
-    assert.equal(normalizeBaseUrl("https://llm.example.com/"), "https://llm.example.com");
-    assert.equal(normalizeBaseUrl("https://llm.example.com/v1"), "https://llm.example.com");
+    assert.equal(
+      normalizeBaseUrl("https://llm.example.com/"),
+      "https://llm.example.com",
+    );
+    assert.equal(
+      normalizeBaseUrl("https://llm.example.com/v1"),
+      "https://llm.example.com",
+    );
     assert.equal(
       normalizeBaseUrl("https://llm.example.com/prefix/v1/?x=1#f"),
       "https://llm.example.com/prefix",
     );
-    assert.equal(normalizeBaseUrl("  https://LLM.example.com  "), "https://llm.example.com");
+    assert.equal(
+      normalizeBaseUrl("  https://LLM.example.com  "),
+      "https://llm.example.com",
+    );
   });
 
   it("allows plain http only on loopback", () => {
-    assert.equal(normalizeBaseUrl("http://localhost:4000"), "http://localhost:4000");
-    assert.equal(normalizeBaseUrl("http://127.0.0.1:4000/v1"), "http://127.0.0.1:4000");
+    assert.equal(
+      normalizeBaseUrl("http://localhost:4000"),
+      "http://localhost:4000",
+    );
+    assert.equal(
+      normalizeBaseUrl("http://127.0.0.1:4000/v1"),
+      "http://127.0.0.1:4000",
+    );
     assert.throws(() => normalizeBaseUrl("http://llm.example.com"), /https/);
   });
 
   it("rejects garbage, other schemes and embedded credentials", () => {
     assert.throws(() => normalizeBaseUrl("llm.example.com"));
     assert.throws(() => normalizeBaseUrl("ftp://llm.example.com"));
-    assert.throws(() => normalizeBaseUrl("https://user:pw@llm.example.com"), /credentials/);
+    assert.throws(
+      () => normalizeBaseUrl("https://user:pw@llm.example.com"),
+      /credentials/,
+    );
   });
 });
 
 describe("discoverModels", () => {
   const json = (status: number, body: unknown) =>
-    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
 
   it("uses /model/info when readable and sends the bearer key", async () => {
     const calls: Array<{ url: string; auth: string | undefined }> = [];
     const result = await discoverModels("https://p", "sk-test", {
       fetch: async (url, init) => {
-        calls.push({ url, auth: new Headers(init?.headers).get("authorization") ?? undefined });
+        calls.push({
+          url,
+          auth: new Headers(init?.headers).get("authorization") ?? undefined,
+        });
         return json(200, { data: fixture });
       },
     });
     assert.equal(result.source, "/model/info");
     assert.equal(result.models.length, 6);
-    assert.deepEqual(calls, [{ url: "https://p/model/info", auth: "Bearer sk-test" }]);
+    assert.deepEqual(
+      calls.map((c) => c.url),
+      ["https://p/model/info", "https://p/model_group/info"],
+    );
+    assert.ok(calls.every((c) => c.auth === "Bearer sk-test"));
+  });
+
+  it("attaches efforts from /model_group/info, and survives it failing", async () => {
+    const groups = [
+      {
+        model_group: "gemini-3.5-flash",
+        supported_reasoning_efforts: ["none", "low", "high"],
+      },
+    ];
+    const ok = await discoverModels("https://p", "k", {
+      fetch: async (url) =>
+        url.endsWith("/model_group/info")
+          ? json(200, { data: groups })
+          : json(200, { data: fixture }),
+    });
+    assert.deepEqual(
+      ok.models.find((m) => m.id === "gemini-3.5-flash")!.efforts,
+      ["none", "low", "high"],
+    );
+
+    for (const failure of [
+      () => json(403, {}),
+      () => {
+        throw new Error("boom");
+      },
+    ]) {
+      const result = await discoverModels("https://p", "k", {
+        fetch: async (url) =>
+          url.endsWith("/model_group/info")
+            ? failure()
+            : json(200, { data: fixture }),
+      });
+      assert.equal(result.models.length, 6);
+      assert.ok(result.models.every((m) => m.efforts === undefined));
+    }
   });
 
   it("falls back to /v1/models on 401/403/404 or an empty list", async () => {
@@ -266,7 +400,9 @@ describe("discoverModels", () => {
     }
     const empty = await discoverModels("https://p", "k", {
       fetch: async (url) =>
-        url.endsWith("/model/info") ? json(200, { data: [] }) : json(200, { data: [{ id: "m" }] }),
+        url.endsWith("/model/info")
+          ? json(200, { data: [] })
+          : json(200, { data: [{ id: "m" }] }),
     });
     assert.equal(empty.source, "/v1/models");
   });
@@ -278,7 +414,8 @@ describe("discoverModels", () => {
     );
     await assert.rejects(
       discoverModels("https://p", "k", {
-        fetch: async (url) => (url.endsWith("/model/info") ? json(403, {}) : json(401, {})),
+        fetch: async (url) =>
+          url.endsWith("/model/info") ? json(403, {}) : json(401, {}),
       }),
       /v1\/models failed: HTTP 401/,
     );

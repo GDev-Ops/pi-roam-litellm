@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
   ErrorLine,
@@ -55,7 +55,107 @@ const read = [
   "modelsRefreshedAt",
   "promptCache",
   "endpoint",
+  "levels",
 ] as const;
+type Login = NonNullable<
+  ThingSettingsProps<typeof Gateway, typeof read>["held"]["can"]["login"]
+>;
+const usd = new Intl.NumberFormat("fr-FR", {
+  style: "currency",
+  currency: "USD",
+});
+function AccountBudget({ login }: { login: Login }) {
+  const { run, pending, error } = useAction(login);
+  const [revision, retry] = useState(0);
+  const [data, setData] = useState<{
+    spend: number;
+    max: number | null;
+    at: number;
+  } | null>(null);
+  const [status, setStatus] = useState("");
+  const current = useRef(login);
+  useEffect(() => {
+    current.current = login;
+  }, [login]);
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      const reply = await run((ctx) => current.current.budget({}, ctx));
+      if (stopped) return;
+      if (reply.kind === "busy") {
+        timer = setTimeout(refresh, 1000);
+        return;
+      }
+      if (reply.kind === "failed") return;
+      const value = reply.value;
+      if (value.kind === "denied") {
+        setStatus("Budget non accessible avec cette clé.");
+        setData(null);
+        return;
+      }
+      if (value.kind === "ok") {
+        setData({ ...value, at: Date.now() });
+        setStatus("");
+      } else setStatus("Actualisation indisponible.");
+      timer = setTimeout(refresh, 60000);
+    }
+    void refresh();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [revision, run]);
+  const max = data?.max;
+  return (
+    <section style={{ display: "grid", gap: 6 }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
+        <strong>Budget utilisateur</strong>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => retry((x) => x + 1)}
+        >
+          {pending ? "Chargement…" : "Actualiser"}
+        </button>
+      </div>
+      {data && (
+        <>
+          <div>
+            {usd.format(data.spend)}
+            {max != null
+              ? " / " + usd.format(max)
+              : " dépensés · plafond non communiqué"}
+          </div>
+          {max != null && max > 0 && (
+            <progress
+              aria-label="Budget consommé"
+              style={{ width: "100%" }}
+              value={Math.min(max, Math.max(0, data.spend))}
+              max={max}
+            />
+          )}
+          <small>
+            {max != null
+              ? (max >= data.spend ? "Disponible : " : "Dépassement : ") +
+                usd.format(Math.abs(max - data.spend)) +
+                " · "
+              : ""}
+            Relevé à {new Date(data.at).toLocaleTimeString()}
+          </small>
+        </>
+      )}
+      {status && <small>{status}</small>}
+      <ErrorLine text={error} />
+    </section>
+  );
+}
 function Settings({
   thing,
   held,
@@ -99,6 +199,33 @@ function Settings({
         </form>
       )}
       <ErrorLine text={action.error} />
+      {!readOnly && login && info.status === "signedIn" && (
+        <AccountBudget
+          key={
+            thing +
+            ":" +
+            (modelsRefreshedAt.kind === "refreshed" ? modelsRefreshedAt.at : 0)
+          }
+          login={login}
+        />
+      )}
+      {held.data.levels.length > 0 && (
+        <details>
+          <summary>
+            Niveaux de raisonnement · {held.data.levels.length} modèles
+          </summary>
+          <p>
+            Le sélecteur Pi Roam reste générique. Niveaux indiqués par LiteLLM :
+          </p>
+          {held.data.levels.map(({ id, efforts }) => (
+            <p key={id} style={{ overflowWrap: "anywhere" }}>
+              <strong>{id}</strong>
+              <br />
+              {efforts.map((e) => (e === "none" ? "off" : e)).join(" · ")}
+            </p>
+          ))}
+        </details>
+      )}
       <RowList>
         <ModelsRow models={models.rows} providerName="LiteLLM" />
         <ModelsRefreshedRow

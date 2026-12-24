@@ -6,7 +6,8 @@
  */
 
 /** Chat APIs this extension can route a LiteLLM model through. */
-export type LiteLLMApi = "anthropic-messages" | "openai-responses" | "openai-completions";
+export type LiteLLMApi =
+  "anthropic-messages" | "openai-responses" | "openai-completions";
 
 /** One route as reported by `GET /model/info`. Only the fields we read. */
 export interface ModelInfoEntry {
@@ -37,8 +38,18 @@ export interface DiscoveredModel {
   vision: boolean;
   contextWindow: number;
   maxTokens: number;
+  /**
+   * Reasoning efforts LiteLLM lists for the route (`none`, `minimal`, `low`, ... `max`), from
+   * `/model_group/info`. Undefined when LiteLLM does not know them.
+   */
+  efforts?: string[];
   /** USD per million tokens, pi's unit. */
-  cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  cost: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
 }
 
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
@@ -74,7 +85,10 @@ export function selectApi(entry: ModelInfoEntry): LiteLLMApi {
   if (ANTHROPIC_PROVIDERS.has(provider) && backend.includes("claude")) {
     return "anthropic-messages";
   }
-  if (RESPONSES_PROVIDERS.has(provider) && info.supported_endpoints?.includes("/v1/responses")) {
+  if (
+    RESPONSES_PROVIDERS.has(provider) &&
+    info.supported_endpoints?.includes("/v1/responses")
+  ) {
     return "openai-responses";
   }
   return "openai-completions";
@@ -93,11 +107,19 @@ export function isChatRoute(entry: ModelInfoEntry): boolean {
 
 /** LiteLLM reports USD per token; pi wants USD per million. Rounded to kill float noise. */
 function perMillion(perToken: number | null | undefined): number {
-  if (typeof perToken !== "number" || !Number.isFinite(perToken) || perToken < 0) return 0;
+  if (
+    typeof perToken !== "number" ||
+    !Number.isFinite(perToken) ||
+    perToken < 0
+  )
+    return 0;
   return Math.round(perToken * 1_000_000 * 1_000_000) / 1_000_000;
 }
 
-function positiveInt(value: number | null | undefined, fallback: number): number {
+function positiveInt(
+  value: number | null | undefined,
+  fallback: number,
+): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.floor(value)
     : fallback;
@@ -118,7 +140,10 @@ export function supportsReasoning(entry: ModelInfoEntry): boolean {
 
 export function toDiscoveredModel(entry: ModelInfoEntry): DiscoveredModel {
   const info = entry.model_info ?? {};
-  const contextWindow = positiveInt(info.max_input_tokens, DEFAULT_CONTEXT_WINDOW);
+  const contextWindow = positiveInt(
+    info.max_input_tokens,
+    DEFAULT_CONTEXT_WINDOW,
+  );
   // Output limit must never exceed the context window; some upstreams report odd values.
   const maxTokens = Math.min(
     positiveInt(info.max_output_tokens ?? info.max_tokens, DEFAULT_MAX_TOKENS),
@@ -166,9 +191,68 @@ export function fromModelInfo(entries: ModelInfoEntry[]): DiscoveredModel[] {
   return [...byName.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+/** pi thinking levels, in order. `off` is pi's name for LiteLLM's `none`. */
+const PI_LEVELS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+/**
+ * Build pi's `thinkingLevelMap` from LiteLLM's effort list. Unlisted levels map to `null`, which
+ * hides them (and makes pi clamp a saved level to the nearest supported one). Listed levels keep
+ * the same name on the wire; `xhigh` and `max` need an explicit value for pi to offer them.
+ */
+export function thinkingLevelMap(
+  efforts: string[],
+): Record<string, string | null> {
+  const listed = new Set(efforts.map((e) => (e === "none" ? "off" : e)));
+  const map: Record<string, string | null> = {};
+  for (const level of PI_LEVELS) {
+    if (!listed.has(level)) map[level] = null;
+    else if (level === "xhigh" || level === "max") map[level] = level;
+  }
+  return map;
+}
+
+export interface ModelGroupEntry {
+  model_group?: string;
+  supported_reasoning_efforts?: string[] | null;
+}
+
+/**
+ * Attach `supported_reasoning_efforts` from `/model_group/info`. Empty or missing lists mean
+ * LiteLLM does not know the route's efforts, so the model is left untouched.
+ */
+export function withEfforts(
+  models: DiscoveredModel[],
+  groups: ModelGroupEntry[],
+): DiscoveredModel[] {
+  const byName = new Map<string, string[]>();
+  for (const group of groups) {
+    const list = group?.supported_reasoning_efforts;
+    if (group?.model_group && Array.isArray(list) && list.length > 0) {
+      const allowed = PI_LEVELS.map((level) =>
+        level === "off" ? "none" : level,
+      ).filter((level) => list.includes(level));
+      if (allowed.length) byName.set(group.model_group, allowed);
+    }
+  }
+  return models.map((model) => {
+    const efforts = model.reasoning ? byName.get(model.id) : undefined;
+    return efforts ? { ...model, efforts } : model;
+  });
+}
+
 /** `/v1/models` carries no metadata: everything goes to chat/completions with defaults. */
 export function fromV1Models(ids: string[]): DiscoveredModel[] {
-  return [...new Set(ids.filter((id) => typeof id === "string" && id.length > 0))]
+  return [
+    ...new Set(ids.filter((id) => typeof id === "string" && id.length > 0)),
+  ]
     .sort((a, b) => a.localeCompare(b))
     .map((id) => ({
       id,
@@ -191,7 +275,9 @@ export function normalizeBaseUrl(input: string): string {
   try {
     url = new URL(input.trim());
   } catch {
-    throw new Error("Base URL must be an absolute http(s) URL, e.g. https://litellm.example.com");
+    throw new Error(
+      "Base URL must be an absolute http(s) URL, e.g. https://litellm.example.com",
+    );
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new Error("Base URL must use http or https");
@@ -214,7 +300,10 @@ export function normalizeBaseUrl(input: string): string {
   return `${url.origin}${path}`;
 }
 
-export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+export type FetchLike = (
+  input: string,
+  init?: RequestInit,
+) => Promise<Response>;
 
 export interface DiscoveryResult {
   models: DiscoveredModel[];
@@ -232,21 +321,49 @@ export async function discoverModels(
   options: { fetch?: FetchLike; signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<DiscoveryResult> {
   const fetchFn = options.fetch ?? fetch;
-  const headers = { Authorization: `Bearer ${apiKey}`, Accept: "application/json" };
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    Accept: "application/json",
+  };
 
   const get = async (path: string): Promise<Response> => {
     options.signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000);
-    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, timeout])
+      : timeout;
     return fetchFn(`${baseUrl}${path}`, { headers, signal, redirect: "error" });
+  };
+
+  // Best effort: a key that cannot read /model_group/info just keeps pi's default levels.
+  const addEfforts = async (
+    models: DiscoveredModel[],
+  ): Promise<DiscoveredModel[]> => {
+    if (!models.some((m) => m.reasoning)) return models;
+    try {
+      const response = await get("/model_group/info");
+      if (!response.ok) return models;
+      const body = (await response.json()) as { data?: unknown };
+      return withEfforts(
+        models,
+        Array.isArray(body.data) ? (body.data as ModelGroupEntry[]) : [],
+      );
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      return models;
+    }
   };
 
   const infoResponse = await get("/model/info");
   if (infoResponse.ok) {
     const body = (await infoResponse.json()) as { data?: unknown };
-    const entries = Array.isArray(body.data) ? (body.data as ModelInfoEntry[]) : [];
+    const entries = Array.isArray(body.data)
+      ? (body.data as ModelInfoEntry[])
+      : [];
     const models = fromModelInfo(entries);
-    if (models.length > 0) return { models, source: "/model/info" };
+    if (models.length > 0) {
+      return { models: await addEfforts(models), source: "/model/info" };
+    }
   } else if (![401, 403, 404].includes(infoResponse.status)) {
     throw new Error(`LiteLLM /model/info failed: HTTP ${infoResponse.status}`);
   }
@@ -255,9 +372,13 @@ export async function discoverModels(
   if (!listResponse.ok) {
     throw new Error(`LiteLLM /v1/models failed: HTTP ${listResponse.status}`);
   }
-  const body = (await listResponse.json()) as { data?: Array<{ id?: unknown }> };
+  const body = (await listResponse.json()) as {
+    data?: Array<{ id?: unknown }>;
+  };
   const ids = Array.isArray(body.data)
-    ? body.data.map((m) => m?.id).filter((id): id is string => typeof id === "string")
+    ? body.data
+        .map((m) => m?.id)
+        .filter((id): id is string => typeof id === "string")
     : [];
   return { models: fromV1Models(ids), source: "/v1/models" };
 }
