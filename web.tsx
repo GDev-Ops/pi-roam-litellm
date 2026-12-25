@@ -1,29 +1,8 @@
-type ConversationKey = NonNullable<
-  ComposerButtonProps["where"]["conversation"]
->;
 import { useEffect, useState, useRef } from "react";
-import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
-import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
-import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
-import {
-  composerPart,
-  type ComposerButtonProps,
-} from "@earendil-works/pi-roam/v1/web/transcript";
-import { litellm } from "./plugin.ts";
 import type { Interval } from "./src/schedule.ts";
-import {
-  defineFacet,
-  Translations,
-  idOf,
-  type SessionId,
-  ThingPlace,
-} from "@earendil-works/pi-roam/v1";
+import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
   ErrorLine,
-  useLocate,
-  locatedThing,
-  useThing,
-  useHeld,
   type MakeProps,
   NeurologyIcon,
   RowList,
@@ -90,98 +69,7 @@ const usd = new Intl.NumberFormat("fr-FR", {
   style: "currency",
   currency: "USD",
 });
-function BudgetFooter({
-  where: { session, conversation },
-}: ComposerButtonProps) {
-  return session && conversation !== undefined ? (
-    <ForConversation session={session} conversation={conversation} />
-  ) : null;
-}
-function ForConversation({
-  session,
-  conversation,
-}: {
-  session: SessionId;
-  conversation: ConversationKey;
-}) {
-  const choice = useHeld(ConversationChoice, { session, conversation }, [
-    "model",
-  ]);
-  const provider =
-    choice.kind === "ready" ? choice.held.data.model?.provider : undefined;
-  return provider ? (
-    <ProviderBudget
-      key={provider}
-      provider={provider}
-      session={session}
-      conversation={conversation}
-    />
-  ) : null;
-}
-function ProviderBudget({
-  provider,
-  session,
-  conversation,
-}: {
-  provider: ProviderId;
-  session: SessionId;
-  conversation: ConversationKey;
-}) {
-  const home = useHeld(ThingPlace, { thing: provider }, ["workspace"]);
-  const workspace =
-    home.kind === "ready" && home.held.data.workspace !== ""
-      ? home.held.data.workspace
-      : session;
-  const place = useLocate({ kind: "thing", workspace, thing: provider });
-  const row = locatedThing(place);
-  const gateway = useThing(
-    Gateway,
-    workspace,
-    row?.kind === Gateway.name ? idOf(Gateway, row) : undefined,
-    ["info", "modelsRefreshedAt"],
-  );
-  if (
-    gateway.kind !== "ready" ||
-    !gateway.held.can.login ||
-    gateway.held.data.info.status !== "signedIn"
-  )
-    return null;
-  const at = gateway.held.data.modelsRefreshedAt;
-  return (
-    <LiveBudget
-      key={provider + ":" + (at.kind === "refreshed" ? at.at : 0)}
-      login={gateway.held.can.login}
-      session={session}
-      conversation={conversation}
-    />
-  );
-}
-function LiveBudget({
-  login,
-  session,
-  conversation,
-}: {
-  login: Login;
-  session: SessionId;
-  conversation: ConversationKey;
-}) {
-  const agent = useSessionAgent(session, ["conversations"]);
-  const busy =
-    agent.kind === "ready" &&
-    agent.held.data.conversations.rows.some(
-      (r) => r.conversation === conversation && r.run.kind === "busy",
-    );
-  return <AccountBudget login={login} compact busy={busy} />;
-}
-function AccountBudget({
-  login,
-  compact = false,
-  busy = false,
-}: {
-  login: Login;
-  compact?: boolean;
-  busy?: boolean;
-}) {
+function AccountBudget({ login }: { login: Login }) {
   const { run, pending, error } = useAction(login);
   const [revision, retry] = useState(0);
   const [data, setData] = useState<{
@@ -191,14 +79,6 @@ function AccountBudget({
     resetAt?: number;
   } | null>(null);
   const [status, setStatus] = useState("");
-  const lastBusy = useRef(false);
-  useEffect(() => {
-    const finished = lastBusy.current && !busy;
-    lastBusy.current = busy;
-    if (!finished || !data) return;
-    const timer = setTimeout(() => retry((x) => x + 1), 15000);
-    return () => clearTimeout(timer);
-  }, [busy]);
   const current = useRef(login);
   useEffect(() => {
     current.current = login;
@@ -238,44 +118,6 @@ function AccountBudget({
   const reset = data?.resetAt
     ? "Réinitialisation : " + new Date(data.resetAt).toLocaleString("fr-FR")
     : "";
-  if (compact) {
-    if (!data) return null;
-    const text =
-      usd.format(data.spend) + (max != null ? " / " + usd.format(max) : "");
-    const title = [
-      "Budget utilisateur LiteLLM",
-      text,
-      warning,
-      reset,
-      status,
-      error,
-      "Cliquer pour actualiser",
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    return (
-      <button
-        type="button"
-        disabled={pending}
-        title={title}
-        aria-label={title}
-        style={{
-          whiteSpace: "nowrap",
-          border: 0,
-          background: "transparent",
-          fontSize: 12,
-          cursor: "pointer",
-          color:
-            percent >= 95 ? "#e45353" : percent >= 80 ? "#c68714" : "inherit",
-        }}
-        onClick={() => retry((x) => x + 1)}
-      >
-        {warning ? "⚠ " : ""}
-        {status || error ? "≈ " : ""}
-        {text}
-      </button>
-    );
-  }
   return (
     <section style={{ display: "grid", gap: 6 }}>
       <div
@@ -882,11 +724,6 @@ function Settings({
 }
 export default defineFacet((_host, self) => {
   self.contribute(Translations, messages.translations);
-  composerPart(self, {
-    slot: "footer",
-    part: litellm.id("budget"),
-    component: BudgetFooter,
-  });
   thingPage(self, Gateway, {
     title: messages.message("title"),
     icon: NeurologyIcon,
