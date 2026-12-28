@@ -1,6 +1,8 @@
 # LiteLLM
 
-Private prototype for Pi Roam 1.10.0. Provides a native model provider, not a Pi CLI extension.
+LiteLLM integration for Pi Roam 1.10.0: a native model provider, not a Pi CLI extension.
+
+**Source preview:** the Pi Roam SDK is not yet available from the public npm registry, so a clean clone cannot yet install its dependencies or run the tests without it. See Development.
 
 ## Connect
 
