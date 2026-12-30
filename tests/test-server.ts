@@ -9,7 +9,7 @@ import { testServer } from "@earendil-works/pi-roam/v1/testing";
 // plugin builder treats published contracts as files of the plugin's own
 // node_modules, not copies from the host API. Run the normal plugins fixture
 // with those source roots separate, just as on an installed Pi.
-export async function startLiteLLMServer(t: TestContext) {
+export async function stageLiteLLMPlugin(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "pi-roam-litellm-plugin-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const name of [
@@ -20,5 +20,9 @@ export async function startLiteLLMServer(t: TestContext) {
       recursive: true,
     });
   }
-  return testServer({ plugins: [root] }, c);
+  return root;
+}
+
+export async function startLiteLLMServer(t: TestContext) {
+  return testServer({ plugins: [await stageLiteLLMPlugin(t)] }, c);
 }
