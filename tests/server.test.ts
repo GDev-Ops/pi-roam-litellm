@@ -11,12 +11,24 @@ import {
   BACKGROUND_CONTEXT as c,
   ThingKindsView,
   Workspace,
+  isChordError,
+  type MessageParam,
   until,
   withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { ids, owner, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { Gateway } from "../contract.ts";
 import { startLiteLLMServer } from "./test-server.ts";
+
+function localizedRefusal(error: unknown, key: string, params: MessageParam[] = []) {
+  assert(isChordError(error, "invalid"));
+  assert.equal(error.reason, "args");
+  assert.deepEqual(error.details, {
+    message: { namespace: "local.litellm", key, params },
+  });
+  return true;
+}
+
 test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
   const firstKey = "fixture-server-key-one-DO-NOT-USE";
   const rotatedKey = "fixture-server-key-two-DO-NOT-USE";
@@ -97,7 +109,10 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
     assert.equal(kinds.kinds.value[Gateway.name]?.implements, ModelProvider.name);
     await assert.rejects(place.makeThing!({
       kind: Gateway.name, name: "Invalid", input: { url: "http://example.test" },
-    }, ctx), /Use an HTTPS LiteLLM URL/);
+    }, ctx), (error) => {
+      assert.match(String(error), /Use an HTTPS LiteLLM URL/);
+      return localizedRefusal(error, "errorInvalidUrl");
+    });
     return (await place.makeThing!({
       kind: Gateway.name, name: "Demo", input: { url: url + "/v1/" },
     }, ctx)).thing;
@@ -129,8 +144,11 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
           { readyTimeout: 3000 },
         );
         assert.equal(ref.endpoint.value, url);
-        if (first) await ref.connect!({ key: firstKey }, ctx);
-        else {
+        if (first) {
+          await assert.rejects(ref.budget!({}, ctx), (error) =>
+            localizedRefusal(error, "errorConnect"));
+          await ref.connect!({ key: firstKey }, ctx);
+        } else {
           const previous = await ref.models.watch(ctx);
           assert.equal(previous.value.rows[0]?.model, "demo");
           assert.equal(previous.value.rows[0]?.name, "Custom");
@@ -153,7 +171,7 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
         await assert.rejects(ref.connect!({ key: rejectedKey }, ctx), (error) => {
           assert.match(String(error), /access denied/);
           assert(!String(error).includes(rejectedKey));
-          return true;
+          return localizedRefusal(error, "errorAccessDenied");
         });
         if (first) {
           const token = await checkSecret(firstKey);
@@ -192,6 +210,7 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
           assert(!ref.authorize);
           await assert.rejects(
             ref.customize!({ id, contextWindow: 10, maxTokens: 20 }, ctx),
+            (error) => localizedRefusal(error, "errorOutputContext"),
           );
           await ref.customize!(
             { id, alias: "Custom", contextWindow: 32000, reasoning: false },
@@ -229,7 +248,9 @@ test("LiteLLM provider on a real isolated Pi Roam server", async (t) => {
             await assert.rejects(ref.refreshModels!({}, ctx), (error) => {
               assert.match(String(error), message);
               assert(!String(error).includes(rotatedKey));
-              return true;
+              return failure === "outage"
+                ? localizedRefusal(error, "errorDiscoveryHttp", ["503"])
+                : localizedRefusal(error, "errorNoChatModels");
             });
             assert.deepEqual(models.value.rows, retained);
             assert.deepEqual(ref.modelsRefreshedAt.value, refreshed);

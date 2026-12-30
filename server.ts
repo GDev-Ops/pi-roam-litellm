@@ -44,8 +44,10 @@ import {
   typeId,
   IntervalSchema,
   Entry,
+  messages,
   Preference,
 } from "./contract.ts";
+import { en } from "./src/i18n/en.ts";
 import { litellm } from "./plugin.ts";
 import { discoverModels, normalizeBaseUrl } from "./src/discover.ts";
 
@@ -95,13 +97,18 @@ const Catalog = litellm.local("listing", {
 });
 
 type Context = Ctx<PiRoamPrincipal>;
+type ErrorKey = Exclude<Extract<keyof typeof en, `error${string}`>, "errorDiscoveryHttp">;
+function providerInvalid(key: ErrorKey) {
+  return invalid("args", en[key], { message: messages.message(key) });
+}
+
 async function readKey(
   secrets: Reference<typeof Secrets>,
   thing: ThingId,
   token: string,
   ctx: Context,
 ) {
-  if (!token) throw invalid("args", "Connect LiteLLM in Settings");
+  if (!token) throw providerInvalid("errorConnect");
   return withSecret(
     secrets,
     { thing, token },
@@ -159,16 +166,16 @@ export default defineFacet((host, part) => {
       }
     }
     async function sync(ctx: Context, newKey?: string) {
-      if (busy) throw invalid("args", "Refresh already in progress");
+      if (busy) throw providerInvalid("errorBusy");
       busy = true;
       try {
         const { url, token, models: previous } = state.value;
         const key = newKey === undefined
           ? await readKey(secrets, thing, token, ctx)
           : newKey.trim();
-        if (!key) throw invalid("args", "Empty key");
+        if (!key) throw providerInvalid("errorEmptyKey");
         if (!/^[\x21-\x7e]+$/.test(key))
-          throw invalid("args", "Use a key without spaces or non-ASCII characters");
+          throw providerInvalid("errorKeyCharacters");
         const { models } = await discoverModels(url, key, {
           signal: ctx.abortSignal,
         }).catch((error) => {
@@ -177,22 +184,18 @@ export default defineFacet((host, part) => {
               ? /HTTP (\d{3})$/.exec(error.message)?.[1]
               : undefined;
           if (status === "401" || status === "403")
-            throw invalid(
-              "args",
-              "LiteLLM: access denied. Check the key and its permissions.",
-            );
+            throw providerInvalid("errorAccessDenied");
           if (status)
-            throw invalid("args", "LiteLLM discovery: HTTP " + status);
-          throw invalid(
-            "args",
-            "LiteLLM discovery failed. Check URL, permissions and key.",
-          );
+            throw invalid("args", en.errorDiscoveryHttp(status), {
+              message: messages.message("errorDiscoveryHttp", status),
+            });
+          throw providerInvalid("errorDiscovery");
         });
-        if (!models.length) throw invalid("args", "No chat models returned");
+        if (!models.length) throw providerInvalid("errorNoChatModels");
         const next = newKey === undefined ? token : await saveKey(key, ctx);
         await store.update((current) => {
           if (current.token !== token)
-            throw invalid("args", "Credential changed");
+            throw providerInvalid("errorCredentialChanged");
           return {
             url,
             token: next,
@@ -248,7 +251,7 @@ export default defineFacet((host, part) => {
       try {
         url = normalizeBaseUrl(input.url);
       } catch {
-        throw invalid("args", "Use an HTTPS LiteLLM URL or http://localhost");
+        throw providerInvalid("errorInvalidUrl");
       }
       await saved.start(thing, { ...empty, url }, ctx);
     },
@@ -277,12 +280,12 @@ export default defineFacet((host, part) => {
         }),
         customize: async (input, ctx) => {
           const raw = state.value.models.find((m) => m.id === input.id);
-          if (!raw) throw invalid("args", "Unknown model");
+          if (!raw) throw providerInvalid("errorUnknownModel");
           if (
             input.maxTokens !== undefined &&
             input.maxTokens > (input.contextWindow ?? raw.contextWindow)
           )
-            throw invalid("args", "Output exceeds context");
+            throw providerInvalid("errorOutputContext");
           return prefs.update((list) => {
             const next = list.filter((p) => p.id !== input.id);
             if (Object.keys(input).length > 1) next.push(input);
@@ -292,7 +295,7 @@ export default defineFacet((host, part) => {
         visibility: async ({ ids, hidden }, ctx) => {
           const available = new Set(state.value.models.map((m) => m.id));
           if (ids.some((id) => !available.has(id)))
-            throw invalid("args", "Unknown model");
+            throw providerInvalid("errorUnknownModel");
           return prefs.update((list) => {
             const map = new Map(list.map((p) => [p.id, p]));
             for (const id of ids) {
@@ -317,7 +320,7 @@ export default defineFacet((host, part) => {
         endpoint: self.derive([state], ([s]) => s.url),
         info: self.derive([state], ([s]): ModelProviderInfo => ({
           providerType: typeId,
-          providerName: "LiteLLM",
+          providerName: en.title,
           method: "api_key",
           status: s.token ? "signedIn" : "signInAgain",
           catalog: { kind: "listed" },
@@ -329,7 +332,7 @@ export default defineFacet((host, part) => {
         connect: (args, ctx) => listing.refresh(args, ctx),
         refreshModels: (_args, ctx) => listing.refresh({}, ctx),
         signInAgain: async () => {
-          throw invalid("args", "Replace the key in LiteLLM settings");
+          throw providerInvalid("errorReplaceKey");
         },
         authorize: async (_args, ctx) => ({
           auth: { apiKey: await readKey(secrets, thing, state.value.token, ctx) },

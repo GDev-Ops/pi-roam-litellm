@@ -19,10 +19,9 @@ import {
   type ProviderTypeId,
 } from "@earendil-works/pi-roam/v1/providers";
 import { litellm } from "./plugin.ts";
+import { messages } from "./src/i18n/messages.ts";
+export { messages };
 export const typeId = "litellm" as ProviderTypeId;
-export const messages = litellm.messages({
-  en: { title: "LiteLLM", connect: "Connect to LiteLLM" },
-});
 export const IntervalSchema = oneOf("manual", "15m", "1h", "6h", "24h");
 const limit = int({ min: 1, max: 1000000000 });
 export const Preference = obj({
