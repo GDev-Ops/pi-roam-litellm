@@ -27,7 +27,7 @@ LiteLLM follows your Pi Roam **Language** setting. Its provider UI and messages 
 
 In Settings → Models, filter by upstream provider (refresh once after upgrading), visibility or alias/route. Regex search supports simple patterns without groups or braces and at most two quantifiers. Show or hide matching routes in bulk, or expand a model to change just that route. Filtering alone never changes availability.
 
-Administrators can change the display name, context and output limits, vision, reasoning, and input/output estimates (USD per million tokens). Blank overrides track the gateway. Output is always capped at context. These local changes do not increase actual server limits or change billing. The model ID, API and endpoint stay unchanged. Reset restores the discovered settings without unhiding a model.
+Administrators can change the display name, context and output limits, vision, reasoning, and input/output estimates (USD per million tokens). Blank overrides track the gateway. When editing numbers, leave out thousands separators and use the decimal separator shown in the form. Output is always capped at context. These local changes do not increase actual server limits or change billing. The model ID, API and endpoint stay unchanged. Reset restores the discovered settings without unhiding a model.
 
 Preferences apply to all sessions using this provider, not just the current user. They persist by route ID across restart, refresh, key rotation and routes disappearing and returning. Hiding a route removes it from the picker and definition lookup and can leave an existing session without a model. It is not access control: enforce permissions on LiteLLM.
 

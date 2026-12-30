@@ -9,6 +9,7 @@ import {
   Translations,
   translationsFacet,
   type HostError,
+  type MessageParam,
   type PiRoamPrincipal,
 } from "@earendil-works/pi-roam/v1";
 import { common, en } from "../src/i18n/en.ts";
@@ -71,6 +72,20 @@ test("Pi translation resolution uses the chosen locale, its base, and English", 
   assert.deepEqual(failure, { namespace: "local.litellm", key: "errorDiscoveryHttp", params: ["503"] });
   assert.equal(renderMessage(failure, language("fr")), "Récupération des modèles LiteLLM : HTTP 503");
   assert.equal(renderMessage(failure, language("is-IS")), "LiteLLM discovery: HTTP 503");
+  const malformed: MessageParam[][] = [[], [null], [503], [false], ["503\n"], ["503 secret"], ["999"], ["503", "extra"]];
+  for (const locale of locales) {
+    const active = language(locale);
+    for (const params of malformed) {
+      assert.equal(renderMessage({ ...failure, params }, active), catalogs[locale as keyof typeof catalogs].errorDiscovery);
+    }
+  }
+  assert.equal(messages.in(language("en"))("tokenCount", "1"), "1 token");
+  assert.equal(messages.in(language("en"))("tokenCount", "2"), "2 tokens");
+  assert.equal(messages.in(language("fr"))("tokenCount", "1"), "1 jeton");
+  assert.equal(messages.in(language("fr"))("tokenCount", "2"), "2 jetons");
+  assert.equal(messages.in(language("fr"))("tokenCount", "١", true), "١ jeton");
+  assert.match(catalogs.fr.inputPrice, /par million de jetons/);
+  assert.match(catalogs.fr.outputPrice, /par million de jetons/);
   assert(reports.some((report) => typeof report === "object" && report !== null && "kind" in report && report.kind === "fallback"));
   assert.deepEqual(errors, []);
 });
@@ -84,11 +99,18 @@ test("native formatter context handles local numbers, prices, budgets and dates"
     const t = messages.in(createLanguage(locale, emptyIndex, unexpected));
     assert.equal(t("number", amount), new Intl.NumberFormat(locale).format(amount), locale);
     assert.equal(t("rate", amount), new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 }).format(amount), locale);
+    assert.equal(t("editNumber", amount), new Intl.NumberFormat(locale, { useGrouping: false, numberingSystem: "latn", maximumSignificantDigits: 21 }).format(amount), locale);
+    assert.equal(t("editNumber", 8000), "8000", locale);
     assert.equal(t("usd", amount), new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(amount), locale);
     assert.equal(t("percent", 0.79), new Intl.NumberFormat(locale, { style: "percent" }).format(0.79), locale);
     assert.equal(t("dateTime", at), new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" }).format(at), locale);
     assert.equal(t("time", at), new Intl.DateTimeFormat(locale, { timeStyle: "medium" }).format(at), locale);
   }
+  const german = messages.in(createLanguage("de", emptyIndex, unexpected));
+  assert.equal(german("number", 8000), "8.000");
+  assert.equal(german("editNumber", 8000), "8000");
+  assert.equal(german("editNumber", 1.25), "1,25");
+  assert.equal(german("editNumber", 0.0000001), "0,0000001");
   const t = messages.in(createLanguage("fr", emptyIndex, unexpected, "fr-CA"));
   assert.equal(t("usd", amount), Intl.NumberFormat("fr-CA", { style: "currency", currency: "USD" }).format(amount));
 });

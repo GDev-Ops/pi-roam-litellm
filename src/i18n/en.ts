@@ -2,6 +2,7 @@ import { formatNumber, formatTime } from "@earendil-works/pi-roam/v1";
 
 // Stable options let Pi reuse the Intl formatters for the current locale.
 const rate = { maximumSignificantDigits: 6 } as const;
+const editNumber = { useGrouping: false, numberingSystem: "latn", maximumSignificantDigits: 21 } as const;
 const usd = { style: "currency", currency: "USD" } as const;
 const percent = { style: "percent" } as const;
 const dateTime = { dateStyle: "short", timeStyle: "medium" } as const;
@@ -14,6 +15,7 @@ export const common = {
   regex: "Regex",
   number: (value: number) => formatNumber(value),
   rate: (value: number) => formatNumber(value, rate),
+  editNumber: (value: number) => formatNumber(value, editNumber),
   usd: (value: number) => formatNumber(value, usd),
   percent: (fraction: number) => formatNumber(fraction, percent),
   dateTime: (at: number) => formatTime(at, dateTime),
@@ -52,6 +54,8 @@ export const en = {
   customize: "Customize",
   customizeModified: "Customize · modified",
   proxyDefaultsHelp: "Proxy values are shown below. Leave a field blank to follow the proxy on each refresh.",
+  numericInputHelp: (tokens: string, price: string) => `Enter numbers without grouping separators: ${tokens} for tokens, ${price} for a fractional price.`,
+  numericInputInvalid: (field: string, min: string, max: string) => `Invalid value for ${field}. Enter a number from ${min} to ${max} in the format shown.`,
   displayName: "Display name",
   vision: "Vision",
   reasoning: "Reasoning",
@@ -88,7 +92,7 @@ export const en = {
   thinkingHigh: "High",
   thinkingXHigh: "Extra high",
   thinkingMax: "Maximum",
-  tokenCount: (count: string) => `${count} tokens`,
+  tokenCount: (count: string, single = count === "1") => `${count} ${single ? "token" : "tokens"}`,
   inputs: "Inputs",
   textAndImages: "Text and images",
   textOnly: "Text",

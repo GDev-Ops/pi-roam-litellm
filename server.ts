@@ -48,6 +48,7 @@ import {
   Preference,
 } from "./contract.ts";
 import { en } from "./src/i18n/en.ts";
+import { isHttpStatus } from "./src/i18n/messages.ts";
 import { litellm } from "./plugin.ts";
 import { discoverModels, normalizeBaseUrl } from "./src/discover.ts";
 
@@ -185,7 +186,7 @@ export default defineFacet((host, part) => {
               : undefined;
           if (status === "401" || status === "403")
             throw providerInvalid("errorAccessDenied");
-          if (status)
+          if (isHttpStatus(status))
             throw invalid("args", en.errorDiscoveryHttp(status), {
               message: messages.message("errorDiscoveryHttp", status),
             });

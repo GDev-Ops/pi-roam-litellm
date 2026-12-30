@@ -32,6 +32,8 @@ export const de: Catalog = {
   customize: "Anpassen",
   customizeModified: "Anpassen · geändert",
   proxyDefaultsHelp: "Die Werte des Proxys stehen unten. Lass ein Feld leer, damit bei jeder Aktualisierung der Wert des Proxys übernommen wird.",
+  numericInputHelp: (tokens: string, price: string) => `Gib Zahlen ohne Tausendertrennzeichen ein: ${tokens} für Token, ${price} für einen Preis mit Nachkommastellen.`,
+  numericInputInvalid: (field: string, min: string, max: string) => `Ungültiger Wert für ${field}. Zulässig: ${min} bis ${max} im angegebenen Format.`,
   displayName: "Anzeigename",
   vision: "Bildverarbeitung",
   reasoning: "Reasoning",

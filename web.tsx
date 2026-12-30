@@ -31,6 +31,7 @@ import { Gateway, type Preference } from "./contract.ts";
 import type { Catalog } from "./src/i18n/en.ts";
 import { messages, translations } from "./src/i18n/messages.ts";
 import { normalizeBaseUrl } from "./src/discover.ts";
+import { parseOverrideNumber, priceOverrideLimits, tokenOverrideLimits } from "./src/override-number.ts";
 
 // SDK 1.12's useAction provides the native lifecycle and localizes a refusal
 // at settlement. Also retain its message data so an already-shown refusal
@@ -273,13 +274,20 @@ function Customize({ item, login }: { item: Detail; login: Login }) {
   const { t } = useMessages(messages);
   const { raw, preference: p } = item;
   const { run, error, pending } = useProviderAction(login);
-  const [status, setStatus] = useState<"saved" | "errorOutputContext" | null>(null);
+  const formatId = useId();
+  const statusId = useId();
+  const examplePrice = t("editNumber", 1.25);
+  const decimal = examplePrice.replace(/[0-9]/g, "");
   const fields = [
-    ["contextWindow", "context", raw.contextWindow],
-    ["maxTokens", "maxOutput", raw.maxTokens],
-    ["input", "inputPrice", raw.cost.input],
-    ["output", "outputPrice", raw.cost.output],
+    ["contextWindow", "context", raw.contextWindow, false],
+    ["maxTokens", "maxOutput", raw.maxTokens, false],
+    ["input", "inputPrice", raw.cost.input, true],
+    ["output", "outputPrice", raw.cost.output, true],
   ] as const;
+  type Field = typeof fields[number];
+  const [status, setStatus] = useState<"saved" | "errorOutputContext" | Field | null>(null);
+  const invalid = typeof status === "object" && status ? status : null;
+  const limits = invalid?.[3] ? priceOverrideLimits : tokenOverrideLimits;
   async function save(next: Preference) {
     setStatus(null);
     const reply = await run((ctx) => login.customize(next, ctx));
@@ -320,9 +328,16 @@ function Customize({ item, login }: { item: Detail; login: Login }) {
             };
             const alias = String(form.get("alias") ?? "").trim();
             if (alias) next.alias = alias;
-            for (const [key] of fields) {
-              const value = form.get(key);
-              if (value) next[key] = Number(value);
+            for (const field of fields) {
+              const [key, , , price] = field;
+              const value = parseOverrideNumber(form.get(key), decimal, price);
+              if (value === null) {
+                setStatus(field);
+                const input = event.currentTarget.elements.namedItem(key);
+                if (input instanceof HTMLInputElement) input.focus();
+                return;
+              }
+              if (value !== undefined) next[key] = value;
             }
             for (const key of ["vision", "reasoning"] as const) {
               const value = form.get(key);
@@ -339,6 +354,7 @@ function Customize({ item, login }: { item: Detail; login: Login }) {
           }}
         >
           <small>{t("proxyDefaultsHelp")}</small>
+          <small id={formatId}>{t("numericInputHelp", t("editNumber", 8000), examplePrice)}</small>
           <label>
             {t("displayName")}
             <input
@@ -349,9 +365,10 @@ function Customize({ item, login }: { item: Detail; login: Login }) {
               placeholder={raw.id}
             />
           </label>
-          {fields.map(([key, label, original]) => {
-            const cost = key === "input" || key === "output";
-            const formatted = t(cost ? "rate" : "number", original);
+          {fields.map(([key, label, original, price]) => {
+            const formatted = t(price ? "rate" : "number", original);
+            const saved = p?.[key];
+            const bad = invalid?.[0] === key;
             return (
               <label
                 key={key}
@@ -367,12 +384,12 @@ function Customize({ item, login }: { item: Detail; login: Login }) {
                 <input
                   style={{ minWidth: 0 }}
                   name={key}
-                  type="number"
-                  step={cost ? "any" : 1}
-                  min={cost ? 0 : 1}
-                  max={cost ? 1000000 : 1000000000}
-                  defaultValue={p?.[key]}
-                  placeholder={formatted}
+                  type="text"
+                  inputMode={price ? undefined : "numeric"}
+                  aria-describedby={bad ? `${formatId} ${statusId}` : formatId}
+                  aria-invalid={bad || undefined}
+                  defaultValue={saved === undefined ? "" : t("editNumber", saved)}
+                  placeholder={t("editNumber", original)}
                 />
               </label>
             );
@@ -408,7 +425,11 @@ function Customize({ item, login }: { item: Detail; login: Login }) {
               {t("proxyDefaults")}
             </button>
           </div>
-          <small role="status">{status && t(status)}</small>
+          <small id={statusId} role="status">
+            {invalid
+              ? t("numericInputInvalid", t(invalid[1]), t("editNumber", limits.min), t("editNumber", limits.max))
+              : typeof status === "string" && t(status)}
+          </small>
         </form>
       </details>
       <ErrorLine text={error} />
@@ -623,11 +644,11 @@ function ModelList({ details, login }: CatalogProps) {
               </dd>
               <dt>{t("context")}</dt>
               <dd style={{ margin: 0 }}>
-                {t("tokenCount", t("number", contextWindow))}
+                {t("tokenCount", t("number", contextWindow), contextWindow === 1)}
               </dd>
               <dt>{t("maxOutput")}</dt>
               <dd style={{ margin: 0 }}>
-                {t("tokenCount", t("number", d.maxTokens))}
+                {t("tokenCount", t("number", d.maxTokens), d.maxTokens === 1)}
               </dd>
               <dt>{t("inputs")}</dt>
               <dd style={{ margin: 0 }}>

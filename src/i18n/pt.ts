@@ -32,6 +32,8 @@ export const pt: Catalog = {
   customize: "Personalizar",
   customizeModified: "Personalizar · modificado",
   proxyDefaultsHelp: "Os valores do proxy são apresentados abaixo. Deixe um campo em branco para usar o valor do proxy em cada atualização.",
+  numericInputHelp: (tokens: string, price: string) => `Digite os números sem separador de milhares: ${tokens} para tokens e ${price} para um preço com casas decimais.`,
+  numericInputInvalid: (field: string, min: string, max: string) => `Valor inválido para «${field}». Digite um número de ${min} a ${max} no formato indicado.`,
   displayName: "Nome de exibição",
   vision: "Visão",
   reasoning: "Raciocínio",

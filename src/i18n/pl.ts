@@ -32,6 +32,8 @@ export const pl: Catalog = {
   customize: "Dostosuj",
   customizeModified: "Dostosuj · zmodyfikowano",
   proxyDefaultsHelp: "Poniżej podano wartości z serwera proxy. Pozostaw pole puste, aby przy każdym odświeżeniu pobierać jego wartość z serwera proxy.",
+  numericInputHelp: (tokens: string, price: string) => `Wpisz liczby bez separatorów tysięcy: ${tokens} dla tokenów, ${price} dla ceny z częścią dziesiętną.`,
+  numericInputInvalid: (field: string, min: string, max: string) => `Nieprawidłowa wartość w polu „${field}”. Wpisz liczbę od ${min} do ${max} w podanym formacie.`,
   displayName: "Nazwa wyświetlana",
   vision: "Obsługa obrazów",
   reasoning: "Rozumowanie",

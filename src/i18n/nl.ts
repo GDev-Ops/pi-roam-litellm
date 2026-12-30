@@ -32,6 +32,8 @@ export const nl: Catalog = {
   customize: "Aanpassen",
   customizeModified: "Aanpassen · gewijzigd",
   proxyDefaultsHelp: "Hieronder staan de waarden van de proxy. Laat een veld leeg om bij elke vernieuwing de waarde van de proxy over te nemen.",
+  numericInputHelp: (tokens: string, price: string) => `Voer getallen zonder duizendtalscheiding in: ${tokens} voor tokens, ${price} voor een prijs met decimalen.`,
+  numericInputInvalid: (field: string, min: string, max: string) => `Ongeldige waarde voor ‘${field}’. Voer een getal van ${min} tot ${max} in de aangegeven notatie in.`,
   displayName: "Weergavenaam",
   vision: "Beeldinvoer",
   reasoning: "Redeneren",

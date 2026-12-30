@@ -32,6 +32,8 @@ export const bg: Catalog = {
   customize: "Персонализиране",
   customizeModified: "Персонализиране · има промени",
   proxyDefaultsHelp: "По-долу са показани стойностите от проксито. Оставете дадено поле празно, за да се използва стойността от проксито при всяко обновяване.",
+  numericInputHelp: (tokens: string, price: string) => `Въвеждайте числа без разделители за хилядите: ${tokens} за токени, ${price} за цена с десетична дроб.`,
+  numericInputInvalid: (field: string, min: string, max: string) => `Невалидна стойност за „${field}“. Въведете число от ${min} до ${max} в посочения формат.`,
   displayName: "Показвано име",
   vision: "Поддръжка на изображения",
   reasoning: "Разсъждение",

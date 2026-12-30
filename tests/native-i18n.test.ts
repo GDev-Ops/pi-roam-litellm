@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { test, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as c } from "@earendil-works/pi-roam/v1";
 import { BROWSER_SKIP, type Browser, DESKTOP, openPage, owner, thingsStore } from "@earendil-works/pi-roam/v1/testing";
+import { Gateway } from "../contract.ts";
 import { stageLiteLLMPlugin } from "./test-server.ts";
 
 const GOOD_KEY = "fixture-native-key-do-not-use";
@@ -87,7 +88,7 @@ async function clickText(browser: Browser, selector: string, text: string) {
   await browser.click(path);
 }
 
-async function pickLanguage(browser: Browser, language: "en" | "fr" | "de-CH") {
+async function pickLanguage(browser: Browser, language: "en" | "fr" | "de" | "de-CH") {
   const preferences = '[data-things-account-row="preferences"]';
   const picker = '[data-preferences] [data-preference-choice$="language"]';
   const choice = `[data-open] [data-pick-option="${language}"]`;
@@ -156,6 +157,12 @@ async function submitKey(browser: Browser, key: string, button: string) {
   await browser.click(CONNECT);
 }
 
+async function replaceText(browser: Browser, selector: string, value: string) {
+  await browser.click(selector);
+  await browser.evaluate(`${$(selector)}.select()`);
+  await browser.call("Input.insertText", { text: value });
+}
+
 // Browser renders nested console objects as just `Object`. Preserve the
 // structured diagnostic so we can distinguish the exact SDK's intentional
 // German fallback from plugin translation failures and all other errors.
@@ -189,7 +196,8 @@ test("native LiteLLM creation, settings, and catalog follow the person's saved l
   const { browser } = page;
   try {
     await recordFallbackDetails(browser);
-    const { pi } = await thingsStore(page.server.host, c);
+    const store = await thingsStore(page.server.host, c);
+    const { pi } = store;
     const piSettings = `/w/${pi}/settings`;
     await page.open(piSettings);
     await pickLanguage(browser, "en");
@@ -210,12 +218,12 @@ test("native LiteLLM creation, settings, and catalog follow the person's saved l
 
     await page.open(piSettings);
     await pickLanguage(browser, "fr");
-    await openMake(browser, "URL du gateway LiteLLM", "URL HTTPS du proxy LiteLLM requise (HTTP accepté en local).");
+    await openMake(browser, "URL de la passerelle LiteLLM", "Une URL HTTPS de la passerelle LiteLLM est requise (HTTP est autorisé en local).");
     await page.open(providerSettings);
     await waitText(browser, `${SETTINGS} label:has(input[type="password"])`, "Clé API LiteLLM");
     await submitKey(browser, DENIED_KEY, "Remplacer la clé");
     const error = `${SETTINGS} [data-error-line]`;
-    await waitText(browser, error, "LiteLLM : accès refusé. Vérifie la clé et ses autorisations.");
+    await waitText(browser, error, "LiteLLM : accès refusé. Vérifiez la clé et ses autorisations.");
     assert.deepEqual(fixture.requests.filter(({ status }) => status === 403), [
       { path: "/model/info", status: 403 }, { path: "/v1/models", status: 403 },
     ]);
@@ -225,7 +233,7 @@ test("native LiteLLM creation, settings, and catalog follow the person's saved l
     const body = await browser.text(SETTINGS);
     for (const secret of [DENIED_KEY, OUTAGE_KEY, GOOD_KEY, PRIVATE_BODY]) assert(!body.includes(secret));
     await openCatalog(browser, "Modèles", "Rechercher un modèle…");
-    await expectFormatting(browser, "fr", "tokens", "Réinitialisation :");
+    await expectFormatting(browser, "fr", "jetons", "Réinitialisation :");
     await clickText(browser, `${CATALOG} label:has(input[type="checkbox"])`, "Regex");
     await browser.type(SEARCH, "[broken");
     await waitText(browser, `${CATALOG} small`, "Expression non valide. Utiliser une regex simple, sans groupes ni accolades et avec deux quantificateurs maximum.");
@@ -241,6 +249,66 @@ test("native LiteLLM creation, settings, and catalog follow the person's saved l
     await browser.type(`${CATALOG} input[name="maxTokens"]`, String(CONTEXT + 1));
     await clickText(browser, `${CATALOG} form button`, "Speichern");
     await waitText(browser, `${CATALOG} form [role="status"]`, "Die maximale Ausgabe ist grösser als das Kontextfenster.");
+
+    // Reproduce the report with standard German selected in Pi, not de-CH
+    // (which uses a dot decimal), while Chromium itself stays in en-US.
+    await browser.call("Emulation.setLocaleOverride", { locale: "en_US" });
+    await browser.call("Emulation.setUserAgentOverride", {
+      userAgent: await browser.evaluate<string>("navigator.userAgent"), acceptLanguage: "en-US",
+    });
+    await page.open(piSettings);
+    await pickLanguage(browser, "de");
+    await page.open(providerSettings);
+    assert.equal(await browser.evaluate("navigator.language"), "en-US");
+    await openCatalog(browser, "Modelle", "Modell suchen…");
+    const customize = `${CATALOG} details[open] details > summary`;
+    await clickText(browser, customize, "Anpassen");
+    const max = `${CATALOG} input[name="maxTokens"]`;
+    const rate = `${CATALOG} input[name="input"]`;
+    const status = `${CATALOG} form [role="status"]`;
+    for (const [field, placeholder, display] of [
+      [max, "8000", "Maximale Ausgabe (8.000)"],
+      [rate, "1,25", "Eingabe · USD / 1 Mio. Token (1,25)"],
+    ]) {
+      await browser.wait(visible($(field)));
+      assert.equal(await browser.evaluate(`${$(field)}.type`), "text");
+      assert.equal(await browser.evaluate(`${$(field)}.placeholder`), placeholder);
+      assert.equal(await browser.evaluate(`${$(field)}.labels[0].innerText.replace(/\\s+/g, ' ').trim()`), display);
+    }
+
+    const provider = (await store.placesIn(pi, c)).find(({ kind }) => kind === Gateway.name);
+    assert(provider, "the gateway created in the native UI exists");
+    const preference = () => page.server.host.root(async (ctx) => {
+      const ref = await ctx.get(Gateway.contract, { workspace: pi, thing: provider.thing });
+      const detail = ref.modelDetails.value.find(({ raw }) => raw.id === MODEL);
+      assert(detail);
+      return detail.preference;
+    }, c, { principal: page.as });
+    const save = () => clickText(browser, `${CATALOG} form button`, "Speichern");
+    const reject = async (field: string, text: string) => {
+      await replaceText(browser, field, text);
+      assert.equal(await browser.evaluate(`${$(field)}.value`), text);
+      await save();
+      await browser.wait(`${$(field)}.getAttribute('aria-invalid') === 'true' &&
+        ${visible($(status))} && ${$(status)}.innerText.startsWith('Ungültiger Wert für ')`);
+      assert.equal(await browser.evaluate(`${$(field)}.value`), text, "rejected text remains editable");
+      assert.equal(await preference(), undefined, `submitting ${text} must not persist any overrides`);
+    };
+    // Leave another field valid so even a partial save causes the test to fail.
+    await browser.type(rate, "1,25");
+    await reject(max, "8.000");
+    await replaceText(browser, max, "8000");
+    for (const text of ["1.250", "1.234,56", "1 234,56", "1,234.56", "1.25"]) await reject(rate, text);
+
+    await replaceText(browser, rate, "1,25");
+    await save();
+    await waitText(browser, status, "Gespeichert");
+    assert.deepEqual(await preference(), { id: MODEL, maxTokens: 8000, input: 1.25 });
+    await page.open(providerSettings);
+    await openCatalog(browser, "Modelle", "Modell suchen…");
+    await clickText(browser, customize, "Anpassen · geändert");
+    assert.equal(await browser.evaluate(`${$(max)}.value`), "8000");
+    assert.equal(await browser.evaluate(`${$(rate)}.value`), "1,25");
 
     await browser.leave();
     assert.deepEqual(browser.errors.filter((error) => !coreSwissFallback(error)), []);
